@@ -163,6 +163,27 @@ def run_bounded(*args, timeout, umask=-1, stdin=subprocess.DEVNULL, operation="A
         return text
 
 
+# Android trims /data at boot when it was never trimmed, and later while idle.
+# Here /data is a folder on the host disk, so the trim covers the whole host
+# filesystem: minutes of uninterruptible I/O that stop the container from
+# freezing or stopping. The host trims its own disks; Android's FITRIM is
+# answered as on a disk without discard support, which vold logs and skips.
+FITRIM = 0xC0185879
+NO_DATA_TRIM = f'ioctl errno 95 [1,{FITRIM},SCMP_CMP_MASKED_EQ,{0xFFFFFFFF}]'
+
+
+def seccomp_without_trim(text):
+    """Waydroid's LXC seccomp profile (version 2 blacklist) with FITRIM refused.
+
+    The request is compared on its low 32 bits: the kernel reads it as an
+    unsigned int, whatever the caller left in the upper half of the register."""
+    lines = text.rstrip('\n').split('\n')
+    require(lines[:2] == ['2', 'blacklist'] and not any(line.startswith('[') for line in lines),
+            'Unsupported LXC seccomp profile')
+    if NO_DATA_TRIM in lines: return text
+    return '\n'.join(lines + [NO_DATA_TRIM]) + '\n'
+
+
 WINDOW_MODE_INIT = ('# AnvilDroid window mode\n'
                     'on load_persist_props_action\n'
                     '    setprop persist.waydroid.multi_windows ')

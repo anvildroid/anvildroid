@@ -478,15 +478,21 @@ pub fn import_image(path: &std::path::Path, name: &str) -> Result<Value, String>
 }
 
 pub fn import_image_folder(path: &std::path::Path, name: &str) -> Result<Value, String> {
+    import_image_pair(&path.join("system.img"), &path.join("vendor.img"), name)
+}
+
+/// Import a system and a vendor source. Each is a raw image, or a ZIP holding
+/// that one image, as releases that publish the two separately do.
+pub fn import_image_pair(system: &std::path::Path, vendor: &std::path::Path, name: &str) -> Result<Value, String> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut files = Vec::new();
-    for name in ["system.img", "vendor.img"] {
+    for (kind, path) in [("system", system), ("vendor", vendor)] {
         let file = std::fs::OpenOptions::new().read(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path.join(name))
-            .map_err(|e| format!("Cannot read {name} in selected folder: {e}"))?;
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path)
+            .map_err(|e| format!("Cannot read the {kind} image {}: {e}", path.display()))?;
         let metadata = file.metadata().map_err(|e| e.to_string())?;
         if !metadata.is_file() || metadata.len() == 0 || metadata.len() > 16 * 1024 * 1024 * 1024 {
-            return Err(format!("{name} must be a regular raw image up to 16 GiB"));
+            return Err(format!("The {kind} image must be a regular file up to 16 GiB"));
         }
         files.push(file);
     }

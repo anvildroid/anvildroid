@@ -69,7 +69,9 @@ desktop's application menu automatically (you can turn this off in Settings).
 
 - **Create a device:** open **+ New device**, enter a name, choose an image and
   click **Create device**. You need an image first; see
-  [Android images](#android-images).
+  [Android images](#android-images). **Device identity** sets the model apps
+  see from the first boot: **Automatic** picks a Google Pixel that shipped with
+  the image's Android version (custom images keep their own identity).
 - **Row actions:** Start / Stop, Restart, **Open Waydroid** (full Android UI)
   and **Settings**. Tick several rows to start, stop or restart them together.
 - **Quick switches:** the two menus under each name change the device identity
@@ -86,8 +88,10 @@ The **Android images** tab lists the images you can create devices from.
 - **Official images:** download the Waydroid VANILLA image (no Google apps) or
   GAPPS (with Google Play). Downloads are verified before use.
 - **Import custom image…:** use your own `system.img` and `vendor.img` from a
-  folder, a ZIP file or a URL. ext4, EROFS and SquashFS images work; custom
-  images are experimental.
+  folder, a ZIP file or a URL. When a release publishes the two separately,
+  tick **System and vendor are separate downloads** and paste both URLs; each
+  can be a ZIP holding that image or the raw `.img`. ext4, EROFS and SquashFS
+  images work; custom images are experimental.
 - **Create device** starts a new device from an image. **Reinstall** replaces
   the Android system of a stopped device; it erases that device's apps and data.
 

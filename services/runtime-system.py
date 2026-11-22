@@ -26,6 +26,9 @@ STATE = Path('/run/anvildroid-system')
 MARKER = STATE / 'integration.json'
 DROPIN = Path('/usr/lib/systemd/system/waydroid-container.service.d/50-anvildroid.conf')
 LOG = Path('/var/lib/waydroid/anvildroid-nvidia-renderer.log')
+# Freezing normally takes well under a second. A task in uninterruptible disk
+# I/O cannot be frozen at all, however long Waydroid waits.
+FREEZE_TIMEOUT = 15
 
 
 def module(name):
@@ -184,6 +187,7 @@ class Integration:
         self.dri = None
         self.dri_node = None
         self.snapshots_disabled = False
+        self.ime_deadline = None
         self.stopping = False
         self.stop_timer = None
         self.session_token = None
@@ -194,7 +198,6 @@ class Integration:
             existing.ExistingRuntime(Path('/var/lib/anvildroid-controller')), STATE, original_mnt, self.publish)
             if original_mnt is not None else None)
         self.original_start = tools.actions.container_manager.do_start
-        self.original_freeze = tools.actions.container_manager.freeze
         self.original_stop = tools.actions.container_manager.stop
         self.original_mount = tools.helpers.images.mount_rootfs
         self.original_props = tools.helpers.images.make_prop
@@ -290,6 +293,13 @@ class Integration:
                 self.sharing.runtime = runtime
                 self.sharing.begin(session)
             runtime.sync_desktop_assets(int(session['user_id']))
+            try: runtime.block_data_trim()
+            except (OSError, RuntimeError) as error:
+                # Android still boots; only its trim may stall a later stop.
+                logging.warning('Default /data trim is not blocked: %s', error)
+            # Select the host keyboard after boot; give up quietly if Android
+            # never registers it (an image whose PackageManager skips it).
+            self.ime_deadline = time.monotonic() + 300 if runtime.desktop_overlay() else None
             if self.nvidia:
                 gpu.choose(node)
                 self.dri_node = node
@@ -307,7 +317,7 @@ class Integration:
                     operation='Default sharing container identity').strip()
                 if not re.fullmatch(r'[1-9][0-9]*', pid): raise RuntimeError('Default Android process identity is unavailable')
                 self.sharing.started(int(pid))
-            if self.renderer or self.sharing:
+            if self.renderer or self.sharing or self.ime_deadline:
                 self.timer = self.glib.timeout_add(1000, self.watch)
         except Exception:
             self.session_token = None
@@ -386,7 +396,9 @@ class Integration:
             if self.renderer: self.renderer.check()
             if self.tools.helpers.lxc.status(self.args) == 'STOPPED':
                 self.timer = None
-                self.stop(self.args)
+                self.ime_deadline = None
+                # A keyboard-only watch owns nothing that needs cleanup.
+                if self.renderer or self.sharing: self.stop(self.args)
                 return False
             if self.sharing and self.sharing.active:
                 self.sharing.reconcile()
@@ -399,6 +411,19 @@ class Integration:
                         '--', '/system/bin/settings', 'put', 'global', 'enable_task_snapshots', '0', timeout=3,
                         operation='Default NVIDIA snapshot compatibility')
                     self.snapshots_disabled = True
+            if self.ime_deadline:
+                try:
+                    done = existing.ExistingRuntime(Path('/var/lib/anvildroid-controller')).ensure_desktop_ime()
+                except (RuntimeError, OSError) as error:
+                    done = False
+                    logging.debug('Default host keyboard not ready: %s', error)
+                if not done and time.monotonic() > self.ime_deadline:
+                    logging.warning('Default could not select the AnvilDroid host keyboard')
+                if done or time.monotonic() > self.ime_deadline:
+                    self.ime_deadline = None
+                if not (self.ime_deadline or self.renderer or self.sharing):
+                    self.timer = None
+                    return False
         except gpu.nvidia.RendererFailure as error:
             logging.error('Default NVIDIA failed: %s', error)
             self.timer = None
@@ -422,7 +447,28 @@ class Integration:
             # awake until it next goes to sleep after the installation.
             logging.info('Default freeze skipped: Android is installing a package')
             return
-        return self.original_freeze(args)
+        return self.bounded_freeze(args)
+
+    def bounded_freeze(self, args):
+        """Waydroid's freeze waits for the container without a limit. A task in
+        uninterruptible disk I/O (Android trimming a /data that lives on the
+        host disk) never freezes, and the container manager then hangs with
+        it: Stop, Start and status calls never answer. Give up instead and
+        leave Android awake; it asks again the next time it goes to sleep."""
+        status = self.tools.helpers.lxc.status(args)
+        if status != 'RUNNING':
+            logging.error('WayDroid container is %s', status)
+            return
+        lxc = self.tools.config.defaults['lxc']
+        try:
+            existing.linux.run_bounded('lxc-freeze', '-P', lxc, '-n', 'waydroid', timeout=FREEZE_TIMEOUT,
+                                       operation='Default freeze')
+            return
+        except (OSError, RuntimeError) as error:
+            logging.warning('Default freeze did not finish, Android stays awake: %s', error)
+        # A half-finished freeze leaves the frozen part stopped: thaw it all.
+        existing.linux.run_bounded('lxc-unfreeze', '-P', lxc, '-n', 'waydroid', timeout=30,
+                                   operation='Default unfreeze')
 
     def installing_package(self, args):
         """Android is committing an install, by itself or for AnvilDroid.
@@ -524,6 +570,7 @@ class Integration:
             # unreachable wrappers so their native Binder loopers can exit.
             # The holder guard below still rejects any surviving helper.
             gc.collect()
+        self.ime_deadline = None
         if self.timer is not None:
             self.glib.source_remove(self.timer)
             self.timer = None

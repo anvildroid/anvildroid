@@ -103,11 +103,14 @@
           <input id="controller-name" maxlength="128" required placeholder="My Android" /></div>
           <div class="form-field"><label for="controller-image">Image</label>
           <select id="controller-image" class="select-control" aria-describedby="controller-image-hint"><option value="" disabled>No available images</option></select></div>
+          <div id="controller-device-field" class="form-field"><label for="controller-device">Device identity</label>
+          <select id="controller-device" class="select-control" aria-describedby="controller-device-hint"><option value="auto">Automatic</option><option value="default">Original device</option></select></div>
           <button id="controller-create-button" class="btn btn-primary" type="submit" disabled>Create device</button>
           <button id="controller-reinstall-cancel" class="btn" type="button" hidden>Cancel reinstall</button>
         </form>
         <p class="hint"><button class="btn btn-quiet nav-item" data-page="images" type="button">Open Android images</button></p>
-        <p id="controller-image-hint" class="hint">Creates a separate device, prepares its images and starts Android automatically.</p></details>
+        <p id="controller-image-hint" class="hint">Creates a separate device, prepares its images and starts Android automatically.</p>
+        <p id="controller-device-hint" class="hint">The model apps see. Automatic picks a Google Pixel that shipped with the image’s Android version. You can change it later in the device’s settings.</p></details>
         <p id="controller-message" role="status" aria-live="polite"></p>
         <div id="controller-start" style="display:none">
           <button id="btn-start-controller" class="btn btn-primary" type="button">Start runtime controller</button>
@@ -196,8 +199,9 @@
         <div id="custom-image-controls">
           <label class="custom-image-name">Image name<input id="custom-image-name" type="text" maxlength="128" placeholder="My custom Android" autocomplete="off"></label>
           <div class="runtime-actions"><button id="btn-import-runtime-folder" type="button" class="btn btn-primary">Choose image folder…</button><button id="btn-import-runtime-image" type="button" class="btn">Choose custom image ZIP…</button><button id="btn-cancel-custom-image" type="button" class="btn" hidden>Cancel import</button></div>
-          <div class="runtime-actions custom-image-url-row"><input id="custom-image-url" type="url" placeholder="https://example.com/waydroid-images.zip" aria-label="Custom image ZIP URL" autocomplete="off"><button id="btn-import-runtime-url" type="button" class="btn btn-primary">Download custom image</button><button id="btn-cancel-custom-url" type="button" class="btn" hidden>Cancel download</button></div>
-          <details class="image-import-help"><summary>Image requirements</summary><p class="hint">Choose a folder containing system.img and vendor.img directly, or a ZIP containing both files for Waydroid x86_64, Android SDK 33+ (ext4, EROFS, SquashFS or Android sparse). Sparse images are expanded automatically. Newer Android support is experimental: Prepare checks required Waydroid components; boot and desktop controls still depend on the build. Image import creates an independent device; it does not replace System Waydroid. Use images from a source you trust. Custom Android builds may not support AnvilDroid desktop controls or ARM translation.</p></details>
+          <label class="custom-image-split"><input id="custom-image-url-split" type="checkbox">System and vendor are separate downloads</label>
+          <div class="runtime-actions custom-image-url-row"><input id="custom-image-url" type="url" placeholder="https://example.com/waydroid-images.zip" aria-label="Custom image ZIP URL" autocomplete="off"><input id="custom-image-vendor-url" type="url" placeholder="https://example.com/vendor.zip" aria-label="Vendor image URL" autocomplete="off" hidden><button id="btn-import-runtime-url" type="button" class="btn btn-primary">Download custom image</button><button id="btn-cancel-custom-url" type="button" class="btn" hidden>Cancel download</button></div>
+          <details class="image-import-help"><summary>Image requirements</summary><p class="hint">Choose a folder containing system.img and vendor.img directly, a ZIP containing both files, or separate system and vendor downloads (each a ZIP holding that image, or the raw image) for Waydroid x86_64, Android SDK 33+ (ext4, EROFS, SquashFS or Android sparse). Sparse images are expanded automatically. Newer Android support is experimental: Prepare checks required Waydroid components; boot and desktop controls still depend on the build. Image import creates an independent device; it does not replace System Waydroid. Use images from a source you trust. Custom Android builds may not support AnvilDroid desktop controls or ARM translation.</p></details>
         </div>
           </div>
           <div id="available-runtime-images" aria-live="polite"><p class="hint">Loading image library...</p></div>

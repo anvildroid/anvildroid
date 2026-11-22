@@ -17,7 +17,7 @@ vm.runInContext(source.slice(source.indexOf('function imageForRequest('),source.
  let selected='installed',handler;
  const select={get value(){return selected;},set value(v){selected=['installed','custom:old','GAPPS'].includes(v)?v:'';}};
  const nodes={'controller-image':select,'controller-name':{focus(){}},'runtime-create-panel':{scrollIntoView(){}}};
- Object.assign(ctx,{document:{getElementById:id=>id==='available-runtime-images'?{addEventListener:(e,f)=>handler=f}:nodes[id]},imageDownloadBusy:false,imageDownloadActive:()=>false,selectedRuntimeId:'runtime',selectedImageLibraryId:'',runtimeBatchBusy:false,navigatePage(){},renderAvailableImages(){},beginReinstall(){selected='installed';},cancelReinstall(){},renderImageDownload(){},renderCreateImageHint(){}});
+ Object.assign(ctx,{document:{getElementById:id=>id==='available-runtime-images'?{addEventListener:(e,f)=>handler=f}:nodes[id]},imageDownloadBusy:false,imageDownloadActive:()=>false,selectedRuntimeId:'runtime',selectedImageLibraryId:'',runtimeBatchBusy:false,navigatePage(){},renderAvailableImages(){},beginReinstall(){selected='installed';},cancelReinstall(){},renderImageDownload(){},renderCreateImageHint(){},renderCreateDeviceOptions(){}});
  const start=source.indexOf("document.getElementById('available-runtime-images').addEventListener");
  vm.runInContext(source.slice(start,source.indexOf('\n});',start)+4),ctx);
  ctx.controllerRequest=async()=>({...old,status:'Ready'});

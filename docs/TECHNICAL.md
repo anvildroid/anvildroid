@@ -195,6 +195,11 @@ creates the release. `workflow_dispatch` validates packages without publishing.
   namespace). If a desktop program exhausts `fs.inotify.max_user_watches`,
   Android cannot boot; Setup reports the program and the fix
   (`sudo sysctl fs.inotify.max_user_watches=524288`).
+- Android's `/data` is a host folder, so its storage trim (FITRIM) would run
+  over the whole host filesystem for minutes. Every container's seccomp
+  profile refuses it with `EOPNOTSUPP` (`runtime-linux.seccomp_without_trim`);
+  the host trims its own disks. System Waydroid's freeze also gives up after
+  15 s instead of waiting forever on a task stuck in disk I/O.
 - The CLI is a smaller interface than the GUI; most commands target System
   Waydroid. Managed runtimes support `status`, `start`, `stop`, `apps`,
   `install`, `health` and `run` through `anvildroid --runtime ID …`.

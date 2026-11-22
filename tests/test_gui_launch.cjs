@@ -1828,6 +1828,43 @@ test('cross-runtime Google result is rejected and does not enable Play Store', a
 });
 
 
+test('automatic device identity is saved before Prepare for an official image', async()=>{
+ const calls=[];const record={id:'r-'+'3'.repeat(32),name:'Play',state:'Allocated',job:null};let created=false;
+ const images={system:{sha256:'system',filename:'lineage-20.0-20260927-GAPPS-waydroid_x86_64-system.zip'},vendor:{sha256:'vendor'}};
+ const {context,element}=gui(async(command,args)=>{
+  if(command!=='runtime_controller')return;
+  const r=args.request;calls.push(r);
+  if(r.op==='image_select')return {status:'Ready',flavor:'GAPPS',images};
+  if(r.op==='create_image'){created=true;return {...record};}
+  if(r.op==='display_set'||r.op==='display_info')return {mode:'desktop'};
+  if(r.op==='device_info')return {profile:'default',revision:'rev-1',profiles:[]};
+  if(r.op==='device_set')return {profile:r.profile,revision:'rev-2',profiles:[]};
+  if(['prepare','start'].includes(r.op)){
+   record.state=r.op==='prepare'?'Provisioning':'Starting';record.job={id:r.op,operation:r.op,status:'Running'};return {...record};
+  }
+  if(r.op==='list')return created?[record]:[];
+  if(r.op==='refresh'){
+   if(r.id==='default')return {id:'default',name:'Default',state:'Stopped'};
+   if(record.job){record.state=record.job.operation==='prepare'?'Prepared':'Running';record.job={...record.job,status:'Succeeded'};}
+   return {...record};
+  }
+ },undefined,'?view=settings');
+ await tick();
+ await vm.runInContext("lazyFeatures.ensure('runtime')",context);
+ vm.runInContext(`imageDownloadState={status:'Ready',flavor:'GAPPS',available_images:[{library_id:'gapps-one',status:'Ready',flavor:'GAPPS',images:${JSON.stringify(images)}}],images:${JSON.stringify(images)}};document.getElementById('controller-image').value='GAPPS';renderCreateDeviceOptions()`,context);
+ // No device has reported the catalog yet: the phones Automatic can pick are still offered.
+ assert.match(element('controller-device').innerHTML,/Automatic · Google Pixel 7/);
+ assert.match(element('controller-device').innerHTML,/value="pixel-9"/);
+ element('controller-name').value='Play';
+ vm.runInContext("submitRuntimeCreate({preventDefault(){}})",context);
+ await tick();await tick();await tick();
+ const ops=calls.map(r=>r.op).filter(op=>['create_image','display_set','device_info','device_set','prepare'].includes(op));
+ // Later refreshes read the identity again; the order up to Prepare is what matters.
+ assert.deepEqual(ops.slice(0,ops.indexOf('prepare')+1),['create_image','display_set','device_info','device_set','prepare']);
+ const saved=calls.find(r=>r.op==='device_set');
+ assert.equal(saved.profile,'pixel-7');assert.equal(saved.revision,'rev-1');assert.equal(saved.id,record.id);
+});
+
 test('GAPPS creation pins the ready image pair then automatically prepares and starts it', async()=>{
  const calls=[];const record={id:'r-'+'2'.repeat(32),name:'Play',state:'Allocated',job:null};let created=false;
  const {context,element}=gui(async(command,args)=>{
@@ -3539,6 +3576,36 @@ test('custom URL progress toast offers cancel only while downloading', async () 
   vm.runInContext("customUrlState={status:'Importing', phase:'Validating', can_cancel:false};renderCustomUrlProgress()", context);
   assert.doesNotMatch(element('progress-toasts').innerHTML, /data-progress-cancel/);
   assert.match(element('progress-toasts').innerHTML, /cannot be cancelled/);
+});
+
+test('separate system and vendor URLs are sent together and checked first', async () => {
+  const calls = [];
+  const { context, element } = gui(async (command, args) => {
+    calls.push([command, args]);
+    if (command === 'import_runtime_image_url') return {status:'Downloading', phase:'Connecting', percent:0};
+    if (command === 'custom_image_url_status') return {status:'Downloading', phase:'Downloading vendor image over 8 connections',
+      total_bytes:200, received_bytes:150, percent:75, can_cancel:true};
+  }, undefined, '?view=images');
+  await tick();
+  element('custom-image-url-split').checked = true;
+  element('custom-image-url-split').listeners.change({});
+  assert.equal(element('custom-image-vendor-url').hidden, false);
+  element('custom-image-url').value = 'https://example.com/system.zip';
+  element('custom-image-vendor-url').value = 'https://example.com/system.zip';
+  await vm.runInContext('importCustomImageUrl()', context);
+  assert.match(element('custom-image-status').textContent, /are the same/);
+  assert.equal(calls.some(([command]) => command === 'import_runtime_image_url'), false);
+  element('custom-image-vendor-url').value = 'https://example.com/vendor.zip';
+  await vm.runInContext('importCustomImageUrl()', context);
+  await tick(); await tick();
+  const [, args] = calls.find(([command]) => command === 'import_runtime_image_url');
+  assert.equal(args.url, 'https://example.com/system.zip');
+  assert.equal(args.vendorUrl, 'https://example.com/vendor.zip');
+  assert.match(element('custom-image-status').innerHTML, /Downloading vendor image\.\.\. 75%/);
+  vm.runInContext('clearTimeout(customUrlTimer)', context);
+  element('custom-image-url-split').checked = false;
+  element('custom-image-url-split').listeners.change({});
+  assert.equal(element('custom-image-vendor-url').hidden, true);
 });
 
 test('progress toast escapes task names', async () => {

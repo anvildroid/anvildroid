@@ -1069,8 +1069,10 @@ fn restart_after_update(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn import_runtime_image_url(url: String, name: String, connections: u8) -> Result<serde_json::Value, String> {
-    blocking(move || custom_download::start(url, name, connections)).await
+/// `vendor_url` set: `url` is the system source and both are downloaded.
+async fn import_runtime_image_url(url: String, vendor_url: Option<String>, name: String, connections: u8) -> Result<serde_json::Value, String> {
+    let urls = std::iter::once(url).chain(vendor_url).collect();
+    blocking(move || custom_download::start(urls, name, connections)).await
 }
 
 #[tauri::command]

@@ -44,7 +44,18 @@ const RuntimeSettings = (() => {
     if (!allowed.includes(record.state)) throw new Error('Device is not ready for reinstall.');
     progress('applying');
   }
-  async function initialize(record, {send, progress = () => {}, update = () => {}, waitOptions = {}}) {
+  // A phone that shipped with the image's Android version, so the model and
+  // the Android version apps read agree. Official images are LineageOS builds;
+  // other images keep Android's own identity.
+  const LINEAGE_DEVICES = {'18': 'pixel-5', '20': 'pixel-7', '21': 'pixel-8', '22': 'pixel-9'};
+  // Shown before any device's catalog has loaded.
+  const DEVICE_NAMES = {'pixel-5': 'Google Pixel 5', 'pixel-7': 'Google Pixel 7', 'pixel-8': 'Google Pixel 8', 'pixel-9': 'Google Pixel 9'};
+  function recommendedDevice(image) {
+    if (!image || image.flavor === 'CUSTOM') return 'default';
+    const match = /^lineage-(\d+)\.\d+-/.exec(image.images?.system?.filename || '');
+    return (match && LINEAGE_DEVICES[match[1]]) || 'default';
+  }
+  async function initialize(record, {send, progress = () => {}, update = () => {}, waitOptions = {}, device = 'default'}) {
     if (!/^r-[a-f0-9]{32}$/.test(record?.id) || record.state !== 'Allocated' || record.job)
       throw new Error('Invalid newly created device; refresh before retrying.');
     const id = record.id;
@@ -55,6 +66,13 @@ const RuntimeSettings = (() => {
       const display = await send({op:'display_set', id, mode:'desktop'});
       if (display?.mode !== 'desktop') throw new Error('Desktop mode was not saved.');
       publish({display});
+      if (device !== 'default') {
+        phase = 'device identity setup';
+        const info = await send({op:'device_info', id});
+        const saved = await send({op:'device_set', id, profile:device, custom:null, revision:info?.revision});
+        if (saved?.profile !== device) throw new Error('Device identity was not saved.');
+        publish({device:saved});
+      }
       for (const [op, expected, timeout] of [['prepare', 'Prepared', 1800000], ['start', 'Running', 360000]]) {
         phase = op === 'prepare' ? 'image preparation' : 'automatic start';
         progress(op === 'prepare' ? 'preparing' : 'booting');
@@ -67,6 +85,7 @@ const RuntimeSettings = (() => {
       return current;
     } catch (error) {
       const recovery = phase === 'desktop setup' ? 'Check Desktop mode in this runtime’s settings.'
+        : phase === 'device identity setup' ? 'Choose the device identity in this runtime’s settings, then press Prepare.'
         : phase === 'image preparation' ? 'Check its status, then retry Prepare when idle.'
         : 'Check its status, then retry Start when idle.';
       throw new Error(`Device ${record.name} was created, but ${phase} failed: ${error}. ${recovery}`);
@@ -103,6 +122,6 @@ const RuntimeSettings = (() => {
     }
     throw new Error(`Timed out waiting for device to become ${expected}.`);
   }
-  return {apply, wait, prepareReinstall, initialize, prepareAndStart};
+  return {apply, wait, prepareReinstall, initialize, prepareAndStart, recommendedDevice, DEVICE_NAMES};
 })();
 if (typeof module !== 'undefined') module.exports = RuntimeSettings;

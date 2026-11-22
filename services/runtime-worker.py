@@ -1454,6 +1454,19 @@ def configure_desktop_ime(instance, work, shell, desktop):
         previous_path.unlink()
 
 
+def seccomp_profile(instance):
+    """The prepared profile with Android's /data trim refused (see
+    linux.NO_DATA_TRIM). Written at every start, so runtimes prepared
+    before this change get it too."""
+    target = Path(instance) / 'support/anvildroid.seccomp'
+    text = linux.seccomp_without_trim((Path(instance) / 'support/waydroid.seccomp').read_text())
+    temporary = target.with_name('.anvildroid.seccomp.tmp')
+    temporary.write_text(text)
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, target)
+    return target
+
+
 def shutdown_environment(lxc, identifier):
     data = lxc('lxc-attach', identifier, '--clear-env', '--', '/system/bin/head', '-c', '16385',
                '/data/system/environ/classpath', timeout=2, bounded_output=True)
@@ -2061,7 +2074,7 @@ def boot(instance, identifier, generation, state, stopping, done, desktop=None, 
                        # images enforce their policy mid-boot and deny every service exec.
                        'lxc.init.cmd = /init androidboot.selinux=permissive',
                        'lxc.tty.max = 0', 'lxc.pty.max = 10',
-                       f'lxc.seccomp.profile = {instance}/support/waydroid.seccomp',
+                       f'lxc.seccomp.profile = {seccomp_profile(instance)}',
                        'lxc.net.0.type = veth', 'lxc.net.0.link = anvilandroid',
                        'lxc.net.0.flags = up', 'lxc.net.0.name = eth0',
                        'lxc.mount.entry = tmpfs dev tmpfs nosuid 0 0',

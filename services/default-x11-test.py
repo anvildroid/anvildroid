@@ -277,6 +277,7 @@ class OverlayRefreshTests(unittest.TestCase):
             return os.stat_result(values)
         for context in (patch.object(existing, 'DESKTOP_ASSETS', assets),
                         patch.object(existing, 'KEYMAP_ASSETS', {}),
+                        patch.object(existing, 'IME_ASSETS', {'system/app/AnvilDroidIme/AnvilDroidIme.apk': source}),
                         patch.object(runtime, 'desktop_overlay', return_value=True),
                         patch.object(runtime, 'stopped'),
                         patch.object(runtime, 'keymap_init', side_effect=lambda text: text),
@@ -293,6 +294,10 @@ class OverlayRefreshTests(unittest.TestCase):
         runtime.sync_desktop_assets()
         self.assertEqual(stat.S_IMODE(overlay.stat().st_mode), 0o755)
         self.assertEqual(target.read_bytes(), b'new')
+        # The host keyboard reaches a Desktop overlay enabled by an older release.
+        keyboard = overlay / 'system/app/AnvilDroidIme/AnvilDroidIme.apk'
+        self.assertEqual(keyboard.read_bytes(), b'new')
+        self.assertEqual(stat.S_IMODE(keyboard.stat().st_mode), 0o644)
 
     def test_world_writable_overlay_stays_rejected(self):
         runtime, overlay, target = self.fixture(0o777)
@@ -312,6 +317,56 @@ class OverlayRefreshTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Unsafe Desktop overlay target'):
             runtime.sync_desktop_assets()
         self.assertEqual((overlay / 'sentinel').read_text(), 'keep')
+
+
+class DefaultDesktopImeTests(unittest.TestCase):
+    def fixture(self, selected='com.android.inputmethod.latin/.LatinIME', listed=True, booted='1'):
+        root = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, root)
+        runtime = existing.ExistingRuntime(root / 'store', root / 'waydroid')
+        runtime.store.mkdir()
+        apk = runtime.work / 'overlay' / next(iter(existing.IME_ASSETS))
+        apk.parent.mkdir(parents=True); apk.write_bytes(b'apk')
+        settings = {'default_input_method': selected}
+        calls = []
+        def android(*args):
+            calls.append(args)
+            if args[0] == '/system/bin/getprop': return booted
+            if args[1:3] == ('list', '-a'): return existing.DESKTOP_IME if listed else 'com.android.inputmethod.latin/.LatinIME'
+            if args[0] == '/system/bin/settings': return settings['default_input_method']
+            if args[1] == 'set': settings['default_input_method'] = args[2]
+            return ''
+        for context in (patch.object(runtime, 'state', return_value='RUNNING'),
+                        patch.object(runtime, 'android', side_effect=android),
+                        patch.object(existing.linux, 'run_bounded', return_value='4242')):
+            context.start(); self.addCleanup(context.stop)
+        return runtime, settings, calls
+
+    def test_selects_host_keyboard_once_per_boot(self):
+        runtime, settings, calls = self.fixture()
+        self.assertTrue(runtime.ensure_desktop_ime())
+        self.assertEqual(settings['default_input_method'], existing.DESKTOP_IME)
+        # A keyboard picked later in Android is kept until the next boot.
+        settings['default_input_method'] = 'com.android.inputmethod.latin/.LatinIME'
+        calls.clear()
+        self.assertTrue(runtime.ensure_desktop_ime())
+        self.assertEqual(calls, [])
+        self.assertEqual(settings['default_input_method'], 'com.android.inputmethod.latin/.LatinIME')
+
+    def test_waits_for_boot(self):
+        runtime, settings, _ = self.fixture(booted='0')
+        self.assertFalse(runtime.ensure_desktop_ime())
+        self.assertFalse((runtime.store / 'existing-desktop-ime').exists())
+
+    def test_boot_without_keyboard_package_is_left_alone(self):
+        runtime, settings, calls = self.fixture(listed=False)
+        self.assertTrue(runtime.ensure_desktop_ime())
+        self.assertNotIn(('/system/bin/ime', 'set', existing.DESKTOP_IME), calls)
+
+    def test_overlay_without_keyboard_does_nothing(self):
+        runtime, _, calls = self.fixture()
+        (runtime.work / 'overlay' / next(iter(existing.IME_ASSETS))).unlink()
+        self.assertTrue(runtime.ensure_desktop_ime())
+        self.assertEqual(calls, [])
 
 
 if __name__ == '__main__':

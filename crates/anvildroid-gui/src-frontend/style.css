@@ -604,7 +604,7 @@ select,input[type=search],input:not([type]) { font: inherit; color: var(--text-p
 #settings-images .image-catalog-table { width: 100%; min-width: 600px; table-layout: auto; }
 #settings-images .image-catalog-table th,
 #settings-images .image-catalog-table td { overflow-wrap: anywhere; }
-#custom-image-url { flex: 1 1 420px; min-width: 260px; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-hover); color: var(--text-primary); }
+#custom-image-url, #custom-image-vendor-url { flex: 1 1 420px; min-width: 260px; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-hover); color: var(--text-primary); }
 #settings-images > p { grid-column: 1 / -1; }
 #settings-images .runtime-card { padding: 16px; margin: 0; max-width: none; background: var(--bg-primary); }
 #settings-image-download:not(:empty) { margin-top: 16px; padding: 16px; background: var(--bg-primary); border-radius: 8px; overflow-wrap: anywhere; }

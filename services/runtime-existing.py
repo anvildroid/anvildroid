@@ -48,6 +48,15 @@ KEYMAP_ASSETS = {
     'vendor/bin/anvildroid-keymap.sh': ASSETS / 'provision/anvildroid-keymap.sh',
     'vendor/framework/anvildroid-scrcpy-server.jar': ASSETS / 'scrcpy-server-cancel.jar',
 }
+# The host keyboard ships as a preinstalled app: System Waydroid's data
+# directory belongs to the desktop user, so root never copies an APK into it.
+IME_ASSETS = {
+    'system/app/AnvilDroidIme/AnvilDroidIme.apk': ASSETS / 'AnvilDroidIme.apk',
+}
+DESKTOP_IME = 'org.anvildroid.ime/.BridgeIme'
+DESKTOP_INIT = 'system/etc/init/init.waydroid.rc'
+DESKTOP_COMPOSER = 'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service --desktop_file_hint=Waydroid.desktop\n'
+DESKTOP_PRELOAD = '    setenv LD_PRELOAD /vendor/lib64/libanvildroid-window.so\n'
 RESOURCE_KEYS = ('lxc.cgroup2.memory.max', 'lxc.cgroup2.memory.swap.max', 'lxc.cgroup2.cpu.max')
 ARM_KEYS = ('ro.product.cpu.abilist', 'ro.product.cpu.abilist32', 'ro.product.cpu.abilist64',
             'ro.dalvik.vm.native.bridge', 'ro.dalvik.vm.isa.arm', 'ro.dalvik.vm.isa.arm64',
@@ -207,8 +216,8 @@ class ExistingRuntime:
         trusted_owners = {0, work_owner}
         init_relative = 'system/etc/init/init.waydroid.rc'
         for relative in ('vendor/lib64/libanvildroid-window.so', 'vendor/bin/anvildroid-apps.sh',
-                         'vendor/bin/anvildroid-tasks.sh', init_relative, *KEYMAP_ASSETS):
-            source = (self.work / 'overlay' / init_relative if relative == init_relative else (DESKTOP_ASSETS | KEYMAP_ASSETS)[relative])
+                         'vendor/bin/anvildroid-tasks.sh', init_relative, *KEYMAP_ASSETS, *IME_ASSETS):
+            source = (self.work / 'overlay' / init_relative if relative == init_relative else (DESKTOP_ASSETS | KEYMAP_ASSETS | IME_ASSETS)[relative])
             for path in (() if relative == init_relative else (source, *source.parents)):
                 info = path.lstat()
                 if path.is_symlink() or info.st_uid != 0 or info.st_mode & 0o022:
@@ -244,7 +253,8 @@ class ExistingRuntime:
                 try:
                     fd = os.open(target.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
                 except FileNotFoundError:
-                    if relative not in KEYMAP_ASSETS: raise
+                    # Assets added after Desktop was enabled arrive on the next start.
+                    if relative not in KEYMAP_ASSETS and relative not in IME_ASSETS: raise
                 else:
                     with os.fdopen(fd, 'rb') as current:
                         info = os.fstat(current.fileno())
@@ -253,7 +263,7 @@ class ExistingRuntime:
                         if current.read(len(data) + 1) == data: continue
                 fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
                 with os.fdopen(fd, 'wb') as output:
-                    os.fchmod(output.fileno(), 0o644 if relative.endswith(('.so', '.rc', '.jar')) else 0o755)
+                    os.fchmod(output.fileno(), 0o644 if relative.endswith(('.so', '.rc', '.jar', '.apk')) else 0o755)
                     output.write(data); output.flush(); os.fsync(output.fileno())
                 os.rename(temporary, target.name, src_dir_fd=directory, dst_dir_fd=directory)
                 os.fsync(directory)
@@ -263,6 +273,15 @@ class ExistingRuntime:
                 try: os.unlink(temporary, dir_fd=directory)
                 except FileNotFoundError: pass
                 os.close(directory)
+
+    def block_data_trim(self):
+        """Refuse Android's FITRIM before the container starts (see
+        linux.NO_DATA_TRIM). Waydroid rewrites its profile on init and
+        upgrade, so this runs before every start."""
+        profile = self.work / 'lxc/waydroid/waydroid.seccomp'
+        text = self.read(profile)
+        updated = linux.seccomp_without_trim(text)
+        if updated != text: self.replace(profile, updated)
 
     @staticmethod
     def keymap_init(text):
@@ -285,12 +304,18 @@ class ExistingRuntime:
         if any(line.split()[-1:] == ['@scrcpy_00000000'] for line in sockets.splitlines()):
             return
         data = self.android('/system/bin/head', '-c', '16385', '/data/system/environ/classpath')
-        values = [line.removeprefix('export BOOTCLASSPATH ') for line in data.splitlines()
-                  if line.startswith('export BOOTCLASSPATH ')]
-        if len(data.encode()) > 16384 or len(values) != 1 or not values[0] or not all(
-                re.fullmatch(r'/(?:apex|system)/[A-Za-z0-9_./-]+\.jar', path) and
-                '..' not in path.split('/') for path in values[0].split(':')):
+        def classpath(name):
+            found = [line.removeprefix('export ' + name + ' ') for line in data.splitlines()
+                     if line.startswith('export ' + name + ' ')]
+            if len(found) > 1 or found and not (found[0] and all(
+                    re.fullmatch(r'/(?:apex|system)/[A-Za-z0-9_./-]+\.jar', path) and
+                    '..' not in path.split('/') for path in found[0].split(':'))):
+                raise RuntimeError('Invalid Android boot classpath for keymap receiver')
+            return found[0] if found else None
+        if len(data.encode()) > 16384 or not classpath('BOOTCLASSPATH'):
             raise RuntimeError('Invalid Android boot classpath for keymap receiver')
+        # Newer ART (Android 16) refuses to start without the compiler classpath too.
+        dex = classpath('DEX2OATBOOTCLASSPATH')
         # The jar is a trusted read-only overlay asset. Never copy or chown
         # Android-controlled /data paths as root to launch the receiver.
         command = ['lxc-attach', '-P', self.work/'lxc', '-n', 'waydroid',
@@ -301,7 +326,8 @@ class ExistingRuntime:
                        'ANDROID_I18N_ROOT': '/apex/com.android.i18n',
                        'ANDROID_TZDATA_ROOT': '/apex/com.android.tzdata',
                        'ANDROID_RUNTIME_ROOT': '/apex/com.android.runtime',
-                       'BOOTCLASSPATH': values[0]}
+                       'BOOTCLASSPATH': classpath('BOOTCLASSPATH')}
+        if dex: environment['DEX2OATBOOTCLASSPATH'] = dex
         for key, value in environment.items(): command += ['--set-var', key+'='+value]
         command += ['--', '/system/bin/sh', '/vendor/bin/anvildroid-keymap.sh']
         self.keymap_process = subprocess.Popen(list(map(str, command)), stdin=subprocess.DEVNULL,
@@ -315,6 +341,39 @@ class ExistingRuntime:
             time.sleep(.05)
         self.keymap_process.terminate()
         raise RuntimeError('Keymap receiver did not become ready')
+
+    def ensure_desktop_ime(self):
+        """Select the host keyboard once per Android boot, as managed runtimes do.
+
+        Without it Android's on-screen keyboard opens over every text field and
+        host input methods cannot compose text. Returns True when nothing is
+        left to do for this boot; False to retry after Android finishes booting.
+        """
+        if not (self.work / 'overlay' / next(iter(IME_ASSETS))).is_file():
+            return True
+        if self.state() != 'RUNNING':
+            return False
+        pid = linux.run_bounded('lxc-info', '-P', self.work / 'lxc', '-n', 'waydroid', '-pH', timeout=2,
+                                full_output=True, output_limit=256, operation='Default Android identity')
+        if not re.fullmatch(r'[1-9][0-9]*', pid):
+            return False
+        marker = self.store / 'existing-desktop-ime'
+        try:
+            if json.loads(marker.read_text()).get('pid') == pid: return True
+        except (FileNotFoundError, ValueError, AttributeError):
+            pass
+        if self.android('/system/bin/getprop', 'sys.boot_completed') != '1':
+            return False
+        # Android started before the keyboard was added: the next start has it.
+        if DESKTOP_IME in self.android('/system/bin/ime', 'list', '-a', '-s').splitlines():
+            if self.android('/system/bin/settings', 'get', 'secure', 'default_input_method') != DESKTOP_IME:
+                self.android('/system/bin/ime', 'enable', DESKTOP_IME)
+                self.android('/system/bin/ime', 'set', DESKTOP_IME)
+                if self.android('/system/bin/settings', 'get', 'secure', 'default_input_method') != DESKTOP_IME:
+                    raise RuntimeError('Android did not select the AnvilDroid host keyboard')
+        # Once per boot: a keyboard the user picks later in Android is kept.
+        storage.atomic(marker, {'pid': pid})
+        return True
 
     def edit_keymap(self, package):
         text = self.read(self.work / 'overlay/system/etc/init/init.waydroid.rc')
@@ -331,18 +390,42 @@ class ExistingRuntime:
         self.ensure_keymap_receiver()
         return keymap.open_keymap(self.work/'lxc', 'waydroid', match[1], package, self.android)
 
+    @classmethod
+    def desktop_init(cls, text):
+        """An image's own init script with the Desktop bridge loaded into its
+        composer, or None when the image has no supported desktop composer."""
+        text = text.replace(DESKTOP_PRELOAD, '')
+        if text.count(DESKTOP_COMPOSER) != 1: return None
+        return cls.keymap_init(text.replace(DESKTOP_COMPOSER, DESKTOP_COMPOSER + DESKTOP_PRELOAD))
+
+    def image_desktop_init(self, image):
+        """Desktop init script for a system image that is not mounted yet.
+
+        The overlay script replaces the image's own, which declares the
+        services of that Android version (Android 16 images disable a second
+        composer there). A script made from another image must never stay."""
+        with tempfile.TemporaryDirectory(prefix='.existing-image-', dir=self.store) as mount:
+            result = subprocess.run(['mount', '-o', 'loop,ro,nodev,nosuid,noexec', str(image), mount],
+                                    capture_output=True, text=True, timeout=60)
+            if result.returncode:
+                raise RuntimeError('Cannot read the new system image: ' + result.stderr.strip()[-300:])
+            try:
+                return self.desktop_init(self.read(Path(mount) / DESKTOP_INIT))
+            except FileNotFoundError:
+                return None
+            finally:
+                subprocess.run(['umount', mount], capture_output=True, timeout=60)
+
     def enable_desktop(self):
         self.stopped()
         root = self.work / 'rootfs'
-        source_init = root / 'system/etc/init/init.waydroid.rc'
-        marker = 'service vendor.hwcomposer-2-1 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service --desktop_file_hint=Waydroid.desktop\n'
-        text = self.read(source_init).replace('    setenv LD_PRELOAD /vendor/lib64/libanvildroid-window.so\n', '')
-        if text.count(marker) != 1:
+        text = self.desktop_init(self.read(root / DESKTOP_INIT))
+        if text is None:
             raise RuntimeError('This Waydroid image has no supported desktop composer service')
         framework = root / 'system/framework/framework-res.apk'
         overlay = self.work / 'overlay'
-        changes = {'system/etc/init/init.waydroid.rc': self.keymap_init(text.replace(marker, marker + '    setenv LD_PRELOAD /vendor/lib64/libanvildroid-window.so\n'))}
-        for relative, source in (DESKTOP_ASSETS | KEYMAP_ASSETS).items():
+        changes = {DESKTOP_INIT: text}
+        for relative, source in (DESKTOP_ASSETS | KEYMAP_ASSETS | IME_ASSETS).items():
             if not source.is_file(): raise RuntimeError('Desktop integration asset is missing: ' + str(source))
             changes[relative] = source.read_bytes()
         expected = ASSETS / 'provision/framework-res.apk.sha256'
@@ -588,6 +671,7 @@ class ExistingRuntime:
             if saved.get('data_identity') != {'device': info.st_dev, 'inode': info.st_ino}:
                 raise RuntimeError('Android data directory changed since management was enabled')
             storage.assert_no_child_mounts(data_path)
+            desktop = False
             if image_directory is not None:
                 source_dir = Path(image_directory)
                 for name in ('system.img', 'vendor.img'):
@@ -595,6 +679,9 @@ class ExistingRuntime:
                     metadata = source.lstat()
                     if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0 or metadata.st_mode & 0o077:
                         raise RuntimeError('Replacement images must be private root-owned regular files')
+                # Read the new image's init script before anything is replaced.
+                desktop = self.desktop_overlay()
+                desktop_text = self.image_desktop_init(source_dir / 'system.img') if desktop else None
                 target_dir = self.work / 'images'
                 target_dir.mkdir(mode=0o700, exist_ok=True)
                 for name in ('system.img', 'vendor.img'):
@@ -606,6 +693,12 @@ class ExistingRuntime:
                         dst.flush(); os.fsync(dst.fileno())
                     os.replace(temporary, target_dir / name)
                 storage.sync_directory(target_dir)
+                if desktop:
+                    target = self.work / 'overlay' / DESKTOP_INIT
+                    # An image without the supported composer runs as shipped:
+                    # Desktop integration then reports itself as not installed.
+                    if desktop_text is None: target.unlink(missing_ok=True); storage.sync_directory(target.parent)
+                    else: self.replace(target, desktop_text)
             for name in os.listdir(fd):
                 metadata = os.stat(name, dir_fd=fd, follow_symlinks=False)
                 if stat.S_ISDIR(metadata.st_mode): shutil.rmtree(name, dir_fd=fd)
@@ -691,6 +784,8 @@ class ExistingRuntime:
             if session and record['state']=='Running' and self.desktop_overlay():
                 try: self.ensure_keymap_receiver()
                 except (OSError, RuntimeError) as error: record['keymap_warning']=str(error)
+                try: self.ensure_desktop_ime()
+                except (OSError, RuntimeError) as error: record['desktop_ime_warning']=str(error)
             return record
         if op == 'app_action':
             if request.get('action') != 'keymap_edit':

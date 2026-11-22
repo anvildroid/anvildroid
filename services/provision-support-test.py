@@ -195,5 +195,59 @@ class StandaloneSupportTests(unittest.TestCase):
         self.assertFalse(self.host.exists())
 
 
+def load(name):
+    spec = importlib.util.spec_from_file_location(name.replace('-', '_'), Path(__file__).with_name(name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class DataTrimTests(unittest.TestCase):
+    """Android's FITRIM on a host-folder /data must be refused by the container profile."""
+    TEMPLATE = Path(__file__).resolve().parents[1] / 'native/lxc-templates/waydroid.seccomp'
+
+    def setUp(self):
+        self.linux = load('runtime-linux')
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__('shutil').rmtree, self.root)
+
+    def test_profile_refuses_fitrim_once_and_keeps_every_other_rule(self):
+        original = self.TEMPLATE.read_text()
+        updated = self.linux.seccomp_without_trim(original)
+        self.assertEqual(updated.splitlines()[:-1], original.rstrip('\n').splitlines())
+        self.assertEqual(updated.splitlines()[-1], 'ioctl errno 95 [1,3222820985,SCMP_CMP_MASKED_EQ,4294967295]')
+        self.assertEqual(self.linux.seccomp_without_trim(updated), updated)
+
+    def test_profiles_lxc_could_read_differently_are_left_alone(self):
+        for text in ('2\nwhitelist\nread\n', '1\nreboot\n', '2\nblacklist\n[x86_64]\nreboot\n'):
+            with self.subTest(text=text), self.assertRaisesRegex(RuntimeError, 'seccomp'):
+                self.linux.seccomp_without_trim(text)
+
+    def test_managed_start_uses_a_profile_derived_from_the_prepared_one(self):
+        worker = load('runtime-worker')
+        support = self.root / 'support'; support.mkdir()
+        (support / 'waydroid.seccomp').write_text(self.TEMPLATE.read_text())
+        profile = worker.seccomp_profile(self.root)
+        self.assertEqual(profile, support / 'anvildroid.seccomp')
+        self.assertIn(self.linux.NO_DATA_TRIM, profile.read_text().splitlines())
+        # The prepared profile stays as Waydroid shipped it.
+        self.assertEqual((support / 'waydroid.seccomp').read_text(), self.TEMPLATE.read_text())
+        self.assertEqual(worker.seccomp_profile(self.root).read_text(), profile.read_text())
+
+    def test_system_waydroid_profile_is_updated_in_place_before_start(self):
+        existing = load('runtime-existing')
+        work = self.root / 'waydroid'; (work / 'lxc/waydroid').mkdir(parents=True)
+        store = self.root / 'controller'; store.mkdir()
+        profile = work / 'lxc/waydroid/waydroid.seccomp'
+        profile.write_text(self.TEMPLATE.read_text())
+        runtime = existing.ExistingRuntime(store, work)
+        with patch.object(runtime, 'read', side_effect=lambda path: path.read_text()):
+            runtime.block_data_trim()
+            before = profile.stat().st_mtime_ns
+            runtime.block_data_trim()
+        self.assertEqual(profile.read_text().count('SCMP_CMP_MASKED_EQ'), 1)
+        self.assertEqual(profile.stat().st_mtime_ns, before)
+
+
 if __name__ == '__main__':
     unittest.main()

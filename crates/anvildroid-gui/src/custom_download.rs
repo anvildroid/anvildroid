@@ -1,4 +1,7 @@
-//! Custom image ZIP download from an HTTPS URL, then controller import.
+//! Custom image download from HTTPS, then controller import: one ZIP holding
+//! system.img and vendor.img, or two URLs fetched one after the other, the
+//! system source then the vendor source (each a ZIP holding that image, or the
+//! raw image), for releases that publish the two separately.
 //!
 //! States: Downloading -> (Cancelling -> Cancelled) | Importing -> Ready | Failed.
 //! Network I/O never runs while the job mutex is held. Each job has an id, and
@@ -40,8 +43,11 @@ pub const MAX_CONNECTIONS: u8 = 16;
 #[derive(Clone)]
 pub struct Job {
     id: u64,
+    /// The source being downloaded now; the earlier ones are complete.
     path: PathBuf,
-    total: u64,
+    current: usize,
+    /// Size of each source from its probe, 0 while unknown.
+    totals: Vec<u64>,
     status: String,
     phase: String,
     error: Option<String>,
@@ -222,12 +228,18 @@ pub fn segment_config(url: &str, validator: &str, parts: &Path, total: u64, chun
 }
 
 /// Start a download job. Returns immediately; poll `status`.
-pub fn start(url: String, name: String, connections: u8) -> Result<serde_json::Value, String> {
+pub fn start(urls: Vec<String>, name: String, connections: u8) -> Result<serde_json::Value, String> {
     if !(1..=MAX_CONNECTIONS).contains(&connections) {
         return Err(format!("Download connections must be between 1 and {MAX_CONNECTIONS}"));
     }
-    if !url.starts_with("https://") || url.len() > 2048 {
+    if urls.is_empty() || urls.len() > 2 {
+        return Err("Give one ZIP URL, or a system and a vendor URL".into());
+    }
+    if urls.iter().any(|url| !url.starts_with("https://") || url.len() > 2048) {
         return Err("Custom image URL must be an HTTPS URL up to 2048 characters".into());
+    }
+    if urls.len() == 2 && urls[0] == urls[1] {
+        return Err("The system and vendor URLs must be different".into());
     }
     let home = std::env::var_os("HOME").ok_or("Home directory is unavailable")?;
     let owner = std::fs::metadata("/proc/self").map_err(|e| e.to_string())?.uid();
@@ -239,21 +251,21 @@ pub fn start(url: String, name: String, connections: u8) -> Result<serde_json::V
         }
         // Reserve the job before any filesystem or network work.
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        guard.job = Some(Job { id, path: PathBuf::new(), total: 0, status: "Downloading".into(),
-            phase: "Connecting".into(), error: None, result: None });
+        guard.job = Some(Job { id, path: PathBuf::new(), current: 0, totals: vec![0; urls.len()],
+            status: "Downloading".into(), phase: "Connecting".into(), error: None, result: None });
         guard.child = None;
         id
     };
-    let directory = match url_directory(&PathBuf::from(home).join(".anvildroid-image-downloads"), &url, owner) {
-        Ok(directory) => directory,
+    let cache = PathBuf::from(home).join(".anvildroid-image-downloads");
+    let paths = match urls.iter().map(|url| url_directory(&cache, url, owner).map(|d| d.join("image.zip"))).collect::<Result<Vec<_>, _>>() {
+        Ok(paths) => paths,
         Err(error) => {
             publish(&shared, id, |job| { job.status = "Failed".into(); job.phase = "Download failed".into(); job.error = Some(error.clone()); });
             return Err(error);
         }
     };
-    let path = directory.join("image.zip");
-    publish(&shared, id, |job| job.path = path.clone());
-    std::thread::spawn(move || run(shared, id, url, name, path, connections));
+    publish(&shared, id, |job| job.path = paths[0].clone());
+    std::thread::spawn(move || run(shared, id, urls, name, paths, connections));
     Ok(serde_json::json!({"status":"Downloading","phase":"Connecting","total_bytes":0,"received_bytes":0,"percent":0}))
 }
 
@@ -322,8 +334,16 @@ fn remove_segments(path: &Path) {
 /// Download `path` as chunks over several connections. `Ok(false)` means the
 /// server would not serve chunks at all and nothing is kept, so the caller
 /// falls back to one connection. Errors keep the finished chunks for a resume.
-fn segmented(shared: &Mutex<State>, id: u64, url: &str, path: &Path, total: u64, validator: &str,
+/// One download of a job: where it comes from, where it goes, and its name in progress text.
+struct Source<'a> {
+    url: &'a str,
+    path: &'a Path,
+    label: &'a str,
+}
+
+fn segmented(shared: &Mutex<State>, id: u64, source: &Source, total: u64, validator: &str,
         connections: u8) -> Result<bool, String> {
+    let Source { url, path, label } = *source;
     let (parts, marker) = (path.with_file_name("parts"), path.with_file_name("segments"));
     let (config_path, headers) = (path.with_file_name("segments.curl"), path.with_file_name("response-headers"));
     let count = total.div_ceil(CHUNK);
@@ -385,7 +405,7 @@ fn segmented(shared: &Mutex<State>, id: u64, url: &str, path: &Path, total: u64,
         }
     }
 
-    publish(shared, id, |job| job.phase = "Assembling ZIP".into());
+    publish(shared, id, |job| job.phase = format!("Assembling {label}"));
     let mut output = std::fs::OpenOptions::new().create(true).append(true).open(path).map_err(|e| e.to_string())?;
     for index in assembled..count {
         if cancelled(shared, id) { return Err("cancelled".into()); }
@@ -397,61 +417,82 @@ fn segmented(shared: &Mutex<State>, id: u64, url: &str, path: &Path, total: u64,
         let _ = std::fs::remove_file(&part);
     }
     if std::fs::metadata(path).map(|m| m.len()).ok() != Some(total) {
-        return Err("Downloaded ZIP has an unexpected size; start the download again".into());
+        return Err(format!("Downloaded {label} has an unexpected size; start the download again"));
     }
     remove_segments(path);
     Ok(true)
 }
 
-fn run(shared: Arc<Mutex<State>>, id: u64, url: String, name: String, path: PathBuf, connections: u8) {
-    let headers = path.with_file_name("response-headers");
+/// One-byte range request: gives the size for progress and shows whether the
+/// server can serve chunks. A server without range support answers with the
+/// whole file, which the size limit refuses.
+fn probe(shared: &Mutex<State>, id: u64, url: &str, path: &Path) -> String {
     let head = path.with_file_name("head-headers");
+    let mut probe = curl(&["--range", "0-0", "--max-filesize", "1", "--max-time", "20", "-o", "/dev/null", "--dump-header"]);
+    probe.arg(&head).arg("--").arg(url);
+    let _ = supervise(shared, id, probe);
+    let probed = std::fs::read_to_string(&head).unwrap_or_default();
+    let _ = std::fs::remove_file(&head);
+    probed
+}
+
+/// Download one source to `path`, resuming what an earlier attempt kept.
+fn fetch(shared: &Mutex<State>, id: u64, source: &Source, probed: &str, connections: u8) -> Result<(), String> {
+    let Source { url, path, label } = *source;
+    let headers = path.with_file_name("response-headers");
+    let mut complete = false;
+    if let Some((total, validator)) = range_support(probed).filter(|(total, _)| connections > 1 && *total > CHUNK) {
+        publish(shared, id, |job| job.phase = format!("Downloading {label} over {connections} connections"));
+        complete = segmented(shared, id, source, total, &validator, connections)?;
+    }
+    if !complete {
+        remove_segments(path);
+        publish(shared, id, |job| job.phase = format!("Downloading {label}"));
+    }
+    for attempt in 0..(if complete { 0 } else { 2 }) {
+        let partial = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > 0;
+        let validator = partial.then(|| std::fs::read_to_string(&headers).ok().and_then(|t| resume_validator(&t))).flatten();
+        if partial && validator.is_none() {
+            // Cannot prove the partial matches the current server object.
+            let _ = std::fs::remove_file(path);
+        }
+        // No overall time limit: only a connection that stops moving is given up.
+        let mut command = curl(&["--retry", "5", "--retry-delay", "2", "--speed-limit", "1024", "--speed-time", "60",
+            "--max-filesize", "34359738368", "--dump-header"]);
+        command.arg(&headers);
+        if let Some(value) = &validator {
+            command.arg("--continue-at").arg("-").arg("--header").arg(format!("If-Range: {value}"));
+        }
+        command.arg("-o").arg(path).arg("--").arg(url);
+        let (code, stderr) = supervise(shared, id, command)?;
+        match code {
+            Some(0) => break,
+            Some(CURL_CANNOT_RESUME) if attempt == 0 && validator.is_some() => {
+                // Server changed the object or ignores ranges: restart cleanly.
+                let _ = std::fs::remove_file(path);
+                let _ = std::fs::remove_file(&headers);
+            }
+            _ if cancelled(shared, id) => return Err("cancelled".into()),
+            _ => return Err(if stderr.trim().is_empty() { format!("curl exited with {code:?}") } else { stderr }),
+        }
+    }
+    Ok(())
+}
+
+fn run(shared: Arc<Mutex<State>>, id: u64, urls: Vec<String>, name: String, paths: Vec<PathBuf>, connections: u8) {
     let outcome = (|| -> Result<serde_json::Value, String> {
-        // One-byte range request: gives the size for progress and shows whether
-        // the server can serve chunks. A server without range support answers
-        // with the whole file, which the size limit refuses.
-        let mut probe = curl(&["--range", "0-0", "--max-filesize", "1", "--max-time", "20", "-o", "/dev/null", "--dump-header"]);
-        probe.arg(&head).arg("--").arg(&url);
-        let _ = supervise(&shared, id, probe);
-        let probed = std::fs::read_to_string(&head).unwrap_or_default();
-        let _ = std::fs::remove_file(&head);
-        publish(&shared, id, |job| job.total = download_total(&probed).unwrap_or(0));
-        if cancelled(&shared, id) { return Err("cancelled".into()); }
-        let mut complete = false;
-        if let Some((total, validator)) = range_support(&probed).filter(|(total, _)| connections > 1 && *total > CHUNK) {
-            publish(&shared, id, |job| job.phase = format!("Downloading ZIP over {connections} connections"));
-            complete = segmented(&shared, id, &url, &path, total, &validator, connections)?;
+        // Probe every source first, so progress covers the whole job from the start.
+        let mut probes = Vec::new();
+        for (index, (url, path)) in urls.iter().zip(&paths).enumerate() {
+            let probed = probe(&shared, id, url, path);
+            publish(&shared, id, |job| job.totals[index] = download_total(&probed).unwrap_or(0));
+            if cancelled(&shared, id) { return Err("cancelled".into()); }
+            probes.push(probed);
         }
-        if !complete {
-            remove_segments(&path);
-            publish(&shared, id, |job| job.phase = "Downloading ZIP".into());
-        }
-        for attempt in 0..(if complete { 0 } else { 2 }) {
-            let partial = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 0;
-            let validator = partial.then(|| std::fs::read_to_string(&headers).ok().and_then(|t| resume_validator(&t))).flatten();
-            if partial && validator.is_none() {
-                // Cannot prove the partial matches the current server object.
-                let _ = std::fs::remove_file(&path);
-            }
-            // No overall time limit: only a connection that stops moving is given up.
-            let mut command = curl(&["--retry", "5", "--retry-delay", "2", "--speed-limit", "1024", "--speed-time", "60",
-                "--max-filesize", "34359738368", "--dump-header"]);
-            command.arg(&headers);
-            if let Some(value) = &validator {
-                command.arg("--continue-at").arg("-").arg("--header").arg(format!("If-Range: {value}"));
-            }
-            command.arg("-o").arg(&path).arg("--").arg(&url);
-            let (code, stderr) = supervise(&shared, id, command)?;
-            match code {
-                Some(0) => break,
-                Some(CURL_CANNOT_RESUME) if attempt == 0 && validator.is_some() => {
-                    // Server changed the object or ignores ranges: restart cleanly.
-                    let _ = std::fs::remove_file(&path);
-                    let _ = std::fs::remove_file(&headers);
-                }
-                _ if cancelled(&shared, id) => return Err("cancelled".into()),
-                _ => return Err(if stderr.trim().is_empty() { format!("curl exited with {code:?}") } else { stderr }),
-            }
+        let labels: &[&str] = if urls.len() == 2 { &["system image", "vendor image"] } else { &["ZIP"] };
+        for (index, (url, path)) in urls.iter().zip(&paths).enumerate() {
+            publish(&shared, id, |job| { job.current = index; job.path = path.clone(); });
+            fetch(&shared, id, &Source { url, path, label: labels[index] }, &probes[index], connections)?;
         }
         // Download complete: from here the controller import must not be interrupted.
         let proceed = {
@@ -466,10 +507,15 @@ fn run(shared: Arc<Mutex<State>>, id: u64, url: String, name: String, path: Path
             }
         };
         if !proceed { return Err("cancelled".into()); }
-        let result = anvildroid_core::controller::import_image(&path, &name)?;
-        // The controller duplicates the descriptor before acknowledging import.
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(&headers);
+        let result = match paths.as_slice() {
+            [system, vendor] => anvildroid_core::controller::import_image_pair(system, vendor, &name)?,
+            _ => anvildroid_core::controller::import_image(&paths[0], &name)?,
+        };
+        // The controller duplicates the descriptors before acknowledging import.
+        for path in &paths {
+            let _ = std::fs::remove_file(path);
+            let _ = std::fs::remove_file(path.with_file_name("response-headers"));
+        }
         Ok(result)
     })();
     publish(&shared, id, |job| match outcome {
@@ -508,9 +554,13 @@ pub fn status() -> Result<serde_json::Value, String> {
     let Some(job) = guard.job.as_ref() else { return Ok(serde_json::json!({"status":"Idle","percent":0})); };
     let chunks = std::fs::read_dir(job.path.with_file_name("parts")).map(|entries| entries.flatten()
         .filter_map(|entry| entry.metadata().ok()).map(|info| info.len()).sum::<u64>()).unwrap_or(0);
-    let received = std::fs::metadata(&job.path).map(|m| m.len()).unwrap_or(0) + chunks;
     let headers = std::fs::read_to_string(job.path.with_file_name("response-headers")).unwrap_or_default();
-    let total = download_total(&headers).unwrap_or(job.total);
+    let mut totals = job.totals.clone();
+    if let (Some(slot), Some(total)) = (totals.get_mut(job.current), download_total(&headers)) { *slot = total; }
+    // Sources before the current one are complete.
+    let received = totals[..job.current].iter().sum::<u64>()
+        + std::fs::metadata(&job.path).map(|m| m.len()).unwrap_or(0) + chunks;
+    let total = if totals.contains(&0) { 0 } else { totals.iter().sum() };
     let percent = if total > 0 { Some(((received.min(total) as f64 / total as f64) * 100.0).floor() as u64) } else { None };
     Ok(serde_json::json!({"status":job.status,"phase":job.phase,"total_bytes":total,"received_bytes":received,
         "percent":percent,"error":job.error,"result":job.result,"can_cancel":job.status == "Downloading"}))
@@ -527,6 +577,15 @@ mod tests {
     }
 
     fn owner() -> u32 { std::fs::metadata("/proc/self").unwrap().uid() }
+
+    #[test]
+    fn start_takes_one_zip_or_two_different_sources() {
+        let url = |name: &str| format!("https://example.invalid/{name}");
+        assert!(start(vec![], "x".into(), 1).is_err());
+        assert!(start(vec![url("a"), url("b"), url("c")], "x".into(), 1).is_err());
+        assert!(start(vec![url("system.zip"), url("system.zip")], "x".into(), 1).unwrap_err().contains("different"));
+        assert!(start(vec![url("system.zip"), "http://example.invalid/vendor.zip".into()], "x".into(), 1).unwrap_err().contains("HTTPS"));
+    }
 
     #[test]
     fn cache_key_is_a_fixed_sha256() {
@@ -616,7 +675,7 @@ mod tests {
     #[test]
     fn cancel_kills_and_reaps_the_child_and_stale_workers_cannot_publish() {
         let shared = Mutex::new(State {
-            job: Some(Job { id: 7, path: PathBuf::new(), total: 0, status: "Downloading".into(),
+            job: Some(Job { id: 7, path: PathBuf::new(), current: 0, totals: vec![0], status: "Downloading".into(),
                 phase: String::new(), error: None, result: None }),
             child: None,
         });
