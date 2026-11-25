@@ -64,6 +64,10 @@ if [ -e /usr/share/java/apksigner.jar ]; then
   java_share='-v /usr/share/java:/usr/share/java:ro'
 fi
 
+# The container has no curl: fetch the pinned upstream host tools into the
+# shared cache (target/tools/host-tools) here.
+sh scripts/stage-host-tools.sh --fetch-only
+
 docker run --rm \
   -u "$(id -u):$(id -g)" \
   -e HOME="$HOME" \

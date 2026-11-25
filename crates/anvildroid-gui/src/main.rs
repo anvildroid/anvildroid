@@ -477,6 +477,30 @@ fn stage_controller_payload(bundle: &std::path::Path) -> Result<std::path::PathB
     Ok(stage)
 }
 
+/// Private host tools an AppImage carries (scripts/stage-host-tools.sh); the
+/// setup helper verifies them against their manifest and installs them.
+const BUNDLED_HOST_TOOLS: &str = "target/host-tools";
+
+/// Copy a tree keeping symlinks as symlinks: the tools manifest lists the
+/// in-tree links (the JRE's legal files, `java`) and rejects copied targets.
+fn copy_tree_preserving_links(source: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(target).map_err(|e| format!("Cannot stage {}: {e}", target.display()))?;
+    for entry in std::fs::read_dir(source).map_err(|e| format!("Cannot read {}: {e}", source.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        let destination = target.join(entry.file_name());
+        if kind.is_symlink() {
+            let link = std::fs::read_link(entry.path()).map_err(|e| e.to_string())?;
+            std::os::unix::fs::symlink(link, &destination).map_err(|e| format!("Cannot stage {}: {e}", destination.display()))?;
+        } else if kind.is_dir() {
+            copy_tree_preserving_links(&entry.path(), &destination)?;
+        } else {
+            std::fs::copy(entry.path(), &destination).map_err(|e| format!("Cannot stage {}: {e}", destination.display()))?;
+        }
+    }
+    Ok(())
+}
+
 fn stage_setup_payload(bundle: &std::path::Path) -> Result<std::path::PathBuf, String> {
     use std::os::unix::fs::PermissionsExt;
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
@@ -497,6 +521,10 @@ fn stage_setup_payload(bundle: &std::path::Path) -> Result<std::path::PathBuf, S
             let target = stage.join(&relative);
             if let Some(parent) = target.parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
             std::fs::copy(source, target).map_err(|e| e.to_string())?;
+        }
+        let tools = bundle.join(BUNDLED_HOST_TOOLS);
+        if tools.join(".anvildroid-bundle").is_file() {
+            copy_tree_preserving_links(&tools, &stage.join(BUNDLED_HOST_TOOLS))?;
         }
         Ok(())
     })();
@@ -1586,6 +1614,30 @@ mod tests {
             .unwrap();
         let _ = std::fs::remove_dir_all(stage);
         assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    }
+    #[test]
+    fn setup_stage_carries_bundled_host_tools_with_their_links() {
+        let bundle = std::env::temp_dir().join(format!("anvildroid-setup-tools-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&bundle);
+        let tools = bundle.join(BUNDLED_HOST_TOOLS);
+        std::fs::create_dir_all(tools.join("jre/bin")).unwrap();
+        std::fs::create_dir_all(bundle.join("scripts")).unwrap();
+        std::fs::create_dir_all(bundle.join("services")).unwrap();
+        std::fs::write(bundle.join("scripts/setup-waydroid.py"), "").unwrap();
+        std::fs::write(bundle.join("services/runtime-host.py"), "").unwrap();
+        std::fs::write(tools.join("jre/bin/java"), "java").unwrap();
+        std::fs::write(tools.join(".anvildroid-bundle"), "manifest").unwrap();
+        std::os::unix::fs::symlink("jre/bin/java", tools.join("java")).unwrap();
+        let stage = stage_setup_payload(&bundle).unwrap();
+        let staged = stage.join(BUNDLED_HOST_TOOLS);
+        assert_eq!(std::fs::read_link(staged.join("java")).unwrap(), std::path::PathBuf::from("jre/bin/java"));
+        assert_eq!(std::fs::read_to_string(staged.join("jre/bin/java")).unwrap(), "java");
+        assert!(staged.join(".anvildroid-bundle").is_file());
+        // Without a manifest nothing is staged (development checkouts).
+        std::fs::remove_file(tools.join(".anvildroid-bundle")).unwrap();
+        let bare = stage_setup_payload(&bundle).unwrap();
+        assert!(!bare.join(BUNDLED_HOST_TOOLS).exists());
+        for path in [stage, bare, bundle] { let _ = std::fs::remove_dir_all(path); }
     }
     #[test]
     fn controller_stage_satisfies_installer_contract_without_the_bundle() {

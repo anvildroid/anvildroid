@@ -225,7 +225,12 @@ creates the release. `workflow_dispatch` validates packages without publishing.
 - Python 3.11+, systemd, polkit (pkexec) and the libraries declared by the
   package (WebKitGTK 4.1, GTK3, GLib, Soup 3, Pango, Cairo, GDK Pixbuf).
   Packages bundle private AOSP `aapt`/`apksigner` and depend on a headless Java
-  runtime for image preparation. The panel icon needs an AppIndicator library
+  runtime for image preparation. The AppImage also carries a jlink Java runtime
+  and upstream static `slirp4netns`/`patchelf` (`scripts/stage-host-tools.sh`,
+  pinned by SHA-256); the setup helper verifies that tree against its manifest
+  and installs it into `/usr/local/lib/anvildroid-controller/tools`, unless a
+  package already owns that directory. Host tools are looked up only in the
+  controller PATH, never in user-writable directories such as Homebrew. The panel icon needs an AppIndicator library
   such as `libayatana-appindicator3-1`.
 - Releases build on Ubuntu 24.04; packages require glibc 2.39 or newer.
 

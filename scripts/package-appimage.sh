@@ -141,6 +141,9 @@ cp target/native/libanvildroid-path-guard.so target/native/libanvildroid-runtime
   target/native/overlay-key.p12 target/native/AnvilDroidUsers.apk "$appdir/target/native/"
 cp target/ime/AnvilDroidIme.apk "$appdir/target/ime/"
 cp target/shutdown/anvildroid-shutdown.jar "$appdir/target/shutdown/"
+# aapt/apksigner, a private Java runtime, slirp4netns and patchelf: hosts such as
+# Fedora Atomic cannot install them without layering and a reboot.
+sh scripts/stage-host-tools.sh "$appdir/target/host-tools"
 cp packaging/systemd/anvildroid-controller.service packaging/systemd/anvildroid-controller.socket "$appdir/packaging/systemd/"
 # Native X11 is the only X11 backend; ship the verified payload the installer auto-detects.
 python3 scripts/build-x11-payload.py --stage-parent "$appdir"
