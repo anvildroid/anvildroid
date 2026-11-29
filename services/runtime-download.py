@@ -423,6 +423,31 @@ def download_archive(entry, destination, cancel, progress):
         os.fsync(stream.fileno())
 
 
+def zip_image_entries(archive):
+    """system.img / vendor.img entries of a custom image ZIP, wherever they
+    sit in it. Checksum manifests are skipped; anything else is refused."""
+    entries = {}
+    allowed_checksum_files = {'sha256sum', 'sha256sum.txt', 'sha256sums', 'sha256sums.txt', 'SHA256SUMS'}
+    for entry in archive.infolist():
+        parts = entry.filename.split('/')
+        if entry.filename.startswith('/') or '\\' in entry.filename or '..' in parts:
+            raise RuntimeError('Unsafe ZIP entry path')
+        if entry.is_dir(): continue
+        name = parts[-1]
+        if name in allowed_checksum_files:
+            # Some Waydroid releases bundle a checksum manifest beside images.
+            # It is metadata only; image bytes still receive independent hashing.
+            continue
+        if name not in ('system.img', 'vendor.img') or name in entries:
+            raise RuntimeError('Select a ZIP containing system.img and vendor.img (folders and checksum manifests are allowed)')
+        if (entry.flag_bits & 1 or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)
+                or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                or not 0 < entry.file_size <= MAX_IMAGE):
+            raise RuntimeError('Unsupported custom image ZIP entry')
+        entries[name] = entry
+    return entries
+
+
 def atomic(path, value):
     fd, temporary = tempfile.mkstemp(prefix='.state-', dir=path.parent)
     try:
@@ -660,36 +685,32 @@ class Downloads:
         try:
             with ExitStack() as stack:
                 if isinstance(fd, tuple):
+                    # A pair holds the system source, then the vendor source.
+                    # Each is a raw image or a ZIP holding that image, as
+                    # releases that publish system and vendor separately do.
                     sources = [stack.enter_context(os.fdopen(item, 'rb')) for item in fd]
                     snapshots = [os.fstat(item.fileno()) for item in sources]
-                    entries = {kind + '.img': SimpleNamespace(file_size=info.st_size)
-                               for kind, info in zip(('system', 'vendor'), snapshots)}
-                    streams = dict(zip(('system.img', 'vendor.img'), sources))
-                    open_image = lambda name: os.fdopen(os.dup(streams[name].fileno()), 'rb')
+                    entries, openers = {}, {}
+                    for kind, source, info in zip(('system', 'vendor'), sources, snapshots):
+                        name = kind + '.img'
+                        if os.pread(source.fileno(), 4, 0) == b'PK\x03\x04':
+                            archive = stack.enter_context(zipfile.ZipFile(
+                                stack.enter_context(os.fdopen(os.dup(source.fileno()), 'rb'))))
+                            found = zip_image_entries(archive)
+                            if name not in found:
+                                raise RuntimeError(f'The {kind} ZIP must contain {name}')
+                            entries[name] = found[name]
+                            openers[name] = lambda archive=archive, entry=found[name]: archive.open(entry)
+                        else:
+                            entries[name] = SimpleNamespace(file_size=info.st_size)
+                            openers[name] = lambda item=source.fileno(): os.fdopen(os.dup(item), 'rb')
+                    open_image = lambda name: openers[name]()
                 else:
                     source = stack.enter_context(os.fdopen(fd, 'rb'))
                     archive = stack.enter_context(zipfile.ZipFile(source))
                     sources = [source]
                     snapshots = [os.fstat(source.fileno())]
-                    entries = {}
-                    allowed_checksum_files = {'sha256sum', 'sha256sum.txt', 'sha256sums', 'sha256sums.txt', 'SHA256SUMS'}
-                    for entry in archive.infolist():
-                        parts = entry.filename.split('/')
-                        if entry.filename.startswith('/') or '\\' in entry.filename or '..' in parts:
-                            raise RuntimeError('Unsafe ZIP entry path')
-                        if entry.is_dir(): continue
-                        name = parts[-1]
-                        if name in allowed_checksum_files:
-                            # Some Waydroid releases bundle a checksum manifest beside images.
-                            # It is metadata only; image bytes still receive independent hashing.
-                            continue
-                        if name not in ('system.img', 'vendor.img') or name in entries:
-                            raise RuntimeError('Select a ZIP containing system.img and vendor.img (folders and checksum manifests are allowed)')
-                        if (entry.flag_bits & 1 or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)
-                                or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
-                                or not 0 < entry.file_size <= MAX_IMAGE):
-                            raise RuntimeError('Unsupported custom image ZIP entry')
-                        entries[name] = entry
+                    entries = zip_image_entries(archive)
                     if set(entries) != {'system.img', 'vendor.img'}:
                         raise RuntimeError('Custom ZIP must contain both system.img and vendor.img')
                     open_image = lambda name: archive.open(entries[name])

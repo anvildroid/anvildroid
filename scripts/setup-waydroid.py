@@ -9,6 +9,7 @@ FUSE mount or its short-lived privilege-escalation staging directory remains.
 """
 import argparse
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -26,7 +27,7 @@ STATUS_FILE = RUN_DIR / 'waydroid-init.status'
 INIT_LOG = STORE / 'waydroid-init.log'
 # runtime-provision.py loads runtime-image-format.py and runtime-images.py.
 SETUP_MODULES = ('runtime-host.py', 'runtime-provision.py', 'runtime-image-format.py', 'runtime-images.py')
-ENV = {'PATH': '/usr/local/lib/anvildroid-controller/tools:/usr/sbin:/usr/bin:/sbin:/bin', 'PYTHONNOUSERSITE': '1'}
+ENV = {'PATH': '/usr/local/lib/anvildroid-controller/tools:/usr/sbin:/usr/bin:/sbin:/bin', 'PYTHONNOUSERSITE': '1'}  # host.CONTROLLER_PATH
 INSTALL_SCRIPT_URL = 'https://repo.waydro.id'
 # Files written by the official repository script. apt reads them as the
 # unprivileged _apt user, so they must be world-readable.
@@ -155,6 +156,111 @@ def package_manager(release=None):
     return None, atomic
 
 
+# Private tools the AppImage carries (scripts/stage-host-tools.sh). Packages
+# fill the same directory themselves and own it: their copy has no marker.
+BUNDLED_TOOLS = Path(__file__).resolve().parent.parent / 'target' / 'host-tools'
+BUNDLE_MARKER = '.anvildroid-bundle'
+
+
+def bundle_entries(source):
+    """Parse and verify a staged tools tree against its manifest.
+
+    Returns [(kind, value, relative)]. Every file and symlink of the tree must
+    be listed with its exact hash or relative in-tree target, so the copy that
+    lands in root's PATH is exactly what the AppImage build produced."""
+    entries, listed = [], set()
+    for line in (source / BUNDLE_MARKER).read_text().splitlines():
+        kind, value, relative = line.split(' ', 2)
+        parts = Path(relative).parts
+        if kind not in ('sha256', 'link') or not parts or Path(relative).is_absolute() or '..' in parts \
+                or relative == BUNDLE_MARKER or relative in listed:
+            raise RuntimeError(f'Invalid bundled tools manifest entry: {line}')
+        path = source / relative
+        try:
+            info = path.lstat()
+        except OSError:
+            raise RuntimeError(f'Bundled tool is missing: {relative}') from None
+        if kind == 'link':
+            target = os.readlink(path)
+            resolved = os.path.normpath(os.path.join(os.path.dirname(relative), target))
+            if not stat.S_ISLNK(info.st_mode) or target != value or os.path.isabs(target) \
+                    or resolved.startswith('..') or not (source / resolved).is_file():
+                raise RuntimeError(f'Bundled tool link changed: {relative}')
+        else:
+            if not stat.S_ISREG(info.st_mode):
+                raise RuntimeError(f'Bundled tool is not a regular file: {relative}')
+            with open(path, 'rb') as stream:
+                if hashlib.file_digest(stream, 'sha256').hexdigest() != value:
+                    raise RuntimeError(f'Bundled tool checksum mismatch: {relative}')
+        entries.append((kind, value, relative))
+        listed.add(relative)
+    for directory, folders, files in os.walk(source):
+        for name in folders + files:
+            path = Path(directory) / name
+            relative = str(path.relative_to(source))
+            if (path.is_symlink() or not path.is_dir()) and relative not in listed | {BUNDLE_MARKER}:
+                raise RuntimeError(f'Unlisted file in bundled tools: {relative}')
+    return entries
+
+
+def install_bundled_tools(source=BUNDLED_TOOLS, destination=host.TOOLS_DIR):
+    """Install or update the AppImage's private tools. Returns True when written.
+
+    Never touches a package-owned tools directory, so a deb/rpm/pkg install and
+    its package manager's file list stay consistent."""
+    if not (source / BUNDLE_MARKER).is_file():
+        return False
+    marker = (source / BUNDLE_MARKER).read_bytes()
+    if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
+        raise RuntimeError(f'Unsafe tools directory: {destination}')
+    if destination.exists():
+        installed = destination / BUNDLE_MARKER
+        if not installed.is_file() or installed.is_symlink():
+            return False
+        if installed.read_bytes() == marker:
+            return False
+    parent = destination.parent
+    for level in (parent.parent, parent):
+        if not level.exists():
+            level.mkdir(mode=0o755)
+            os.chmod(level, 0o755)
+        if level.is_symlink() or not level.is_dir():
+            raise RuntimeError(f'Unsafe tools directory parent: {level}')
+    # Copy first, then verify the root-owned copy: the source may be a
+    # user-owned stage, so nothing it changes after the check can land.
+    staging = Path(tempfile.mkdtemp(prefix='.tools-new-', dir=parent))
+    try:
+        shutil.copytree(source, staging / 'tools', symlinks=True)
+        tree = staging / 'tools'
+        if (tree / BUNDLE_MARKER).read_bytes() != marker:
+            raise RuntimeError('Bundled tools changed while they were installed')
+        bundle_entries(tree)
+        for directory, folders, files in os.walk(tree):
+            os.chmod(directory, 0o755)
+            for name in files:
+                path = Path(directory) / name
+                if not path.is_symlink():
+                    os.chmod(path, 0o755 if path.stat().st_mode & 0o100 else 0o644)
+        retired = None
+        if destination.exists():
+            retired = Path(tempfile.mkdtemp(prefix='.tools-old-', dir=parent))
+            os.replace(destination, retired / 'tools')
+        os.replace(tree, destination)
+        if retired is not None:
+            shutil.rmtree(retired, ignore_errors=True)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return True
+
+
+def atomic_hint(missing):
+    """rpm-ostree command for the tools still missing on Fedora Atomic."""
+    packages = host.missing_packages('dnf') if missing else []
+    if not packages:
+        return 'Reinstall the current AnvilDroid AppImage, then refresh.'
+    return f'Run "rpm-ostree install {" ".join(packages)}", reboot, then refresh.'
+
+
 def run_logged(command, extra_env=None, attempts=1):
     """Run a package command, logging output; retry while another tool holds the lock."""
     for attempt in range(attempts):
@@ -198,8 +304,7 @@ def ensure_host_packages():
         if manager is None:
             names = ', '.join(missing)
             if atomic:
-                raise RuntimeError(f'Missing runtime tools: {names}. On Fedora Atomic, run '
-                                   f'"rpm-ostree install lxc slirp4netns nftables patchelf", reboot, then refresh.')
+                raise RuntimeError(f'Missing runtime tools: {names}. On Fedora Atomic: {atomic_hint(missing)}')
             raise RuntimeError(f'Missing runtime tools: {names}. Install them with your distribution\'s '
                                'package manager, then refresh.')
         write_status(STATUS_FILE, 'installing', detail='Installing Android runtime tools…', pid=os.getpid())
@@ -265,6 +370,8 @@ def run_init():
     # Body of the --run-init subcommand; runs detached as root.
     if os.geteuid() != 0:
         raise SystemExit('The init subcommand must run as root.')
+    # Bootstrap runs --run-init straight from its root-owned AppImage stage.
+    install_bundled_tools()
     note = ensure_host_packages()
     ensure_managed_support()
     detail = 'Runtime tools are ready. Choose an image in Images and create a runtime.'
@@ -326,6 +433,9 @@ def main():
             return
         write_status(STATUS_FILE, 'initializing', detail='Starting runtime tools setup…', pid=os.getpid())
         try:
+            # The detached job runs from the store, without the AppImage's
+            # tools: install them while their staged copy still exists.
+            install_bundled_tools()
             spawn_init(descriptor)
         except Exception as error:
             write_status(STATUS_FILE, 'failed', error=tail(str(error)))

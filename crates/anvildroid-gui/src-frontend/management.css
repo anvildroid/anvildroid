@@ -89,7 +89,11 @@
 #custom-image-controls { display: grid; gap: 8px; }
 .custom-image-name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; }
 #custom-image-name { flex: 1 1 180px; max-width: 320px; min-width: 0; min-height: 32px; padding: 5px 10px; }
-#custom-image-url { min-width: 0; min-height: 32px; padding: 5px 10px; }
+#custom-image-url, #custom-image-vendor-url { min-width: 0; min-height: 32px; padding: 5px 10px; }
+.custom-image-split { display: flex; align-items: center; gap: 8px; font-size: var(--font-sm); color: var(--text-secondary); cursor: pointer; }
+.custom-image-split input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+#custom-image-vendor-url[hidden] { display: none; }
+#page-images .runtime-actions.custom-image-url-row { row-gap: 8px; }
 .image-import-help > summary { padding: 0; font-size: 12px; color: var(--text-secondary); }
 .image-import-help > .hint { margin-bottom: 0; }
 :is(#page-runtime, #page-runtime-settings, #page-images, #page-adb) .image-catalog-table { min-width: 600px; table-layout: auto; }

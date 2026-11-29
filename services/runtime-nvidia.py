@@ -178,7 +178,7 @@ def preflight(root=Path('/')):
     payload = validate_payload(payload_root) if payload_root.exists() else None
     checks = [
         {'id': 'kernel_module', 'status': 'ok' if version_text else 'blocked',
-         'detail': 'NVIDIA kernel module detected (closed and open are supported by this backend).' if version_text else 'NVIDIA kernel module is unavailable.'},
+         'detail': 'NVIDIA kernel module detected. Venus is tested with the open kernel module (RTX 20/GTX 16 or newer).' if version_text else 'NVIDIA kernel module is unavailable.'},
         {'id': 'driver', 'status': 'ok' if version and version >= (535, 0, 0) else 'blocked',
          'detail': 'NVIDIA Venus requires driver 535+; Vulkan buffer sharing still needs verification.'},
         {'id': 'modeset', 'status': 'ok' if modeset in ('Y', '1') else 'blocked' if modeset in ('N', '0') else 'unknown',

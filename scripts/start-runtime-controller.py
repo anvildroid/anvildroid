@@ -108,7 +108,10 @@ def spawn_controller():
                       '--store', str(STORE), '--socket', str(SOCKET_PATH)],
                      stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                      start_new_session=True, cwd='/',
-                     env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'PYTHONNOUSERSITE': '1'})
+                     # Same PATH as the unit: the private tools directory holds
+                     # aapt/apksigner (and, from the AppImage, Java, slirp4netns, patchelf).
+                     env={'PATH': '/usr/local/lib/anvildroid-controller/tools:/usr/sbin:/usr/bin:/sbin:/bin',
+                          'PYTHONNOUSERSITE': '1'})
     os.close(log)
 
 

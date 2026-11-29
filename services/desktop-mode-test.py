@@ -62,7 +62,7 @@ class DesktopRequirements(unittest.TestCase):
             prepare.assert_not_called()
 
     def test_missing_weston_does_not_require_installation(self):
-        with patch.object(controller.host_module.shutil, 'which', side_effect=lambda name: None if name == 'weston' else '/bin/' + name):
+        with patch.object(controller.host_module.shutil, 'which', side_effect=lambda name, path=None: None if name == 'weston' else '/bin/' + name):
             self.assertEqual(controller.host_module.missing_commands(), [])
             self.assertEqual(controller.host_module.missing_packages(), [])
 

@@ -188,6 +188,14 @@ creates the release. `workflow_dispatch` validates packages without publishing.
 - **NVIDIA/Venus** requires an Android 13 image, driver 535+,
   `nvidia-drm.modeset=1`, desktop-user access to `/dev/udmabuf`, exactly one
   NVIDIA GPU and the matching Vulkan ICD.
+- **NVIDIA GTX 900/10 series** (Maxwell, Pascal, Titan V) cannot run the open
+  kernel module that Venus needs. They use the native NVIDIA driver from
+  [Shiro836/waydroid-nvidia](https://github.com/Shiro836/waydroid-nvidia)
+  instead: driver 550 to 615, `nvidia-drm.modeset=1`, a Wayland session, an
+  Android 13 device and a driver image downloaded from the device's Graphics
+  settings (192 MB). Video is decoded on the CPU. Automatic selects such a
+  GPU only once the image is installed; until then it uses software
+  rendering. See [packaging/NVIDIA.md](../packaging/NVIDIA.md).
 - ARM translation and game support depend on the image, translator and graphics
   backend. Broad gameplay, mixed-DPI and endurance testing remain incomplete.
   FPS mouse capture depends on compositor support.
@@ -195,6 +203,11 @@ creates the release. `workflow_dispatch` validates packages without publishing.
   namespace). If a desktop program exhausts `fs.inotify.max_user_watches`,
   Android cannot boot; Setup reports the program and the fix
   (`sudo sysctl fs.inotify.max_user_watches=524288`).
+- Android's `/data` is a host folder, so its storage trim (FITRIM) would run
+  over the whole host filesystem for minutes. Every container's seccomp
+  profile refuses it with `EOPNOTSUPP` (`runtime-linux.seccomp_without_trim`);
+  the host trims its own disks. System Waydroid's freeze also gives up after
+  15 s instead of waiting forever on a task stuck in disk I/O.
 - The CLI is a smaller interface than the GUI; most commands target System
   Waydroid. Managed runtimes support `status`, `start`, `stop`, `apps`,
   `install`, `health` and `run` through `anvildroid --runtime ID …`.
@@ -220,7 +233,12 @@ creates the release. `workflow_dispatch` validates packages without publishing.
 - Python 3.11+, systemd, polkit (pkexec) and the libraries declared by the
   package (WebKitGTK 4.1, GTK3, GLib, Soup 3, Pango, Cairo, GDK Pixbuf).
   Packages bundle private AOSP `aapt`/`apksigner` and depend on a headless Java
-  runtime for image preparation. The panel icon needs an AppIndicator library
+  runtime for image preparation. The AppImage also carries a jlink Java runtime
+  and upstream static `slirp4netns`/`patchelf` (`scripts/stage-host-tools.sh`,
+  pinned by SHA-256); the setup helper verifies that tree against its manifest
+  and installs it into `/usr/local/lib/anvildroid-controller/tools`, unless a
+  package already owns that directory. Host tools are looked up only in the
+  controller PATH, never in user-writable directories such as Homebrew. The panel icon needs an AppIndicator library
   such as `libayatana-appindicator3-1`.
 - Releases build on Ubuntu 24.04; packages require glibc 2.39 or newer.
 

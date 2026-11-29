@@ -493,7 +493,7 @@ class SystemFreezeTests(unittest.TestCase):
     def setUp(self):
         self.system = load('system')
         self.integration = self.system.Integration.__new__(self.system.Integration)
-        self.integration.original_freeze = Mock()
+        self.integration.bounded_freeze = Mock()
         self.integration.package_hold = self.system.existing.linux.PackageHold()
         self.status = Mock(return_value='RUNNING')
         self.integration.tools = SimpleNamespace(helpers=SimpleNamespace(lxc=SimpleNamespace(status=self.status)))
@@ -507,11 +507,11 @@ class SystemFreezeTests(unittest.TestCase):
             self.assertLessEqual(kwargs['timeout'], 3)
             if isinstance(reply, Exception): raise reply
             return reply
-        self.integration.original_freeze.reset_mock()
+        self.integration.bounded_freeze.reset_mock()
         with patch.object(self.system.existing.linux, 'run_bounded', side_effect=android) as run, \
              patch.object(self.system.time, 'monotonic', return_value=now):
             self.integration.freeze('args')
-        return self.integration.original_freeze.call_count == 1, run.call_count
+        return self.integration.bounded_freeze.call_count == 1, run.call_count
 
     def test_freeze_is_skipped_only_while_android_commits_an_install(self):
         self.assertEqual(self.freeze(sessions(COMMITTING)), (False, 1))
@@ -519,7 +519,7 @@ class SystemFreezeTests(unittest.TestCase):
                       RuntimeError('Default package activity check command timed out'), OSError('lxc-attach missing')):
             with self.subTest(reply=reply):
                 self.assertEqual(self.freeze(reply), (True, 1))
-        self.integration.original_freeze.assert_called_once_with('args')
+        self.integration.bounded_freeze.assert_called_once_with('args')
 
     def test_a_stuck_session_cannot_keep_system_waydroid_awake_for_good(self):
         limit = self.integration.package_hold.limit
@@ -533,6 +533,41 @@ class SystemFreezeTests(unittest.TestCase):
             self.assertEqual(self.freeze(sessions(COMMITTING)), (True, 0))
         self.status.side_effect = RuntimeError('lxc-info failed')
         self.assertEqual(self.freeze(sessions(COMMITTING)), (True, 0))
+
+
+class BoundedFreezeTests(unittest.TestCase):
+    """A task stuck in disk I/O must not hang Waydroid's container manager."""
+    def setUp(self):
+        self.system = load('system')
+        self.integration = self.system.Integration.__new__(self.system.Integration)
+        self.status = Mock(return_value='RUNNING')
+        self.integration.tools = SimpleNamespace(helpers=SimpleNamespace(lxc=SimpleNamespace(status=self.status)),
+                                                 config=SimpleNamespace(defaults={'lxc': '/var/lib/waydroid/lxc'}))
+
+    def run_freeze(self, freeze_result):
+        calls = []
+        def run(*args, **kwargs):
+            calls.append((args[0], kwargs['timeout']))
+            if args[0] == 'lxc-freeze' and isinstance(freeze_result, Exception): raise freeze_result
+            return ''
+        with patch.object(self.system.existing.linux, 'run_bounded', side_effect=run):
+            self.integration.bounded_freeze('args')
+        return calls
+
+    def test_a_freeze_that_finishes_leaves_the_container_frozen(self):
+        self.assertEqual(self.run_freeze(None), [('lxc-freeze', self.system.FREEZE_TIMEOUT)])
+
+    def test_a_freeze_that_cannot_finish_thaws_android_instead_of_hanging(self):
+        for error in (RuntimeError('Default freeze command timed out'), OSError('lxc-freeze missing')):
+            with self.subTest(error=error):
+                calls = self.run_freeze(error)
+                self.assertEqual([name for name, _ in calls], ['lxc-freeze', 'lxc-unfreeze'])
+                self.assertTrue(all(timeout <= 30 for _, timeout in calls))
+
+    def test_only_a_running_container_is_frozen(self):
+        for status in ('FROZEN', 'STOPPED', 'FREEZING'):
+            self.status.return_value = status
+            self.assertEqual(self.run_freeze(None), [])
 
 
 @unittest.skipUnless(os.geteuid() == 0, 'Controller store ownership checks require root')

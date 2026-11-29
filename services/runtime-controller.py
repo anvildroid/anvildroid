@@ -223,6 +223,8 @@ class Store:
         self.data_locations = storage_module.DataLocations(root, allow_temporary_storage)
         self.downloads = download_module.Downloads(root)
         if self.image_cache.error: self.downloads.blocked = self.cache_unavailable()
+        # The native NVIDIA driver image lives in the image cache as well.
+        self.nvidia_driver = worker_module.gpu.nvidia_native.Installer(self.downloads.root)
         self.arm_sources_root = root / 'arm-sources'
         if not self.arm_sources_root.exists():
             self.arm_sources_root.mkdir(mode=0o700)
@@ -356,7 +358,7 @@ class Store:
             if any(r['state'] in ('Provisioning', 'Starting', 'Running', 'Frozen', 'Stopping') for r in self.data['runtimes']):
                 return False
         thread = self.downloads.thread
-        return thread is None or not thread.is_alive()
+        return (thread is None or not thread.is_alive()) and not self.nvidia_driver.active()
 
     @staticmethod
     def validate(data):
@@ -422,6 +424,7 @@ class Store:
                 relay = self.adb_relays.pop((uid, identifier), None)
                 if relay: relay.close()
         self.downloads.close()
+        self.nvidia_driver.close()
         self.backups.cancel_all()
         self.pool.shutdown(wait=True)
         os.close(self.lock)
@@ -492,7 +495,7 @@ class Store:
             # remain intact when Prepare is retried on an existing runtime.
             if not (instance / 'gpu.json').exists():
                 self.prepare_phases[identifier] = 'Selecting compatible GPU…'
-                device = worker_module.gpu.automatic_device()
+                device = worker_module.gpu.automatic_device(sdk=worker_module.gpu.instance_sdk(instance))
                 storage_module.atomic(instance / 'gpu.json', device or {'node':'auto'})
             if platform.machine() == 'x86_64' and (selection is None or selection.get('arm_default')) and worker_module.arm.read_config(instance) is None:
                 self.prepare_phases[identifier] = 'Installing ARM translation…'
@@ -672,6 +675,7 @@ class Store:
         require(location is not None, 'INVALID_REQUEST', 'Choose a data folder first')
         require(not self.cache_moving(), 'BUSY', 'Downloaded images are already being moved')
         require(not self.active_jobs and self.storage.busy is None, 'BUSY', 'Wait for device operations to finish before moving downloaded images')
+        require(not self.nvidia_driver.active(), 'BUSY', 'Wait for the NVIDIA driver image download to finish')
         require(not self.cache_owners() - {uid}, 'FORBIDDEN', 'Other Linux accounts have downloaded images here, so the image cache stays in the controller folder')
         try: self.downloads.block('Downloaded Android images are being moved. Try again when the move finishes.')
         except RuntimeError as error: raise RequestError('BUSY', str(error))
@@ -1143,6 +1147,7 @@ class Store:
             except Exception: workers[identifier] = 'unavailable'
         download = self.downloads.status(uid)
         summary.append(['download', download.get('status'), download.get('id')])
+        summary.append(['nvidia_driver', self.nvidia_driver.state['status'], self.nvidia_driver.status()['installed']])
         summary.append(['workers', sorted(workers.items())])
         return hashlib.sha256(json.dumps(summary, sort_keys=True, default=str).encode()).hexdigest()[:32]
 
@@ -1293,6 +1298,20 @@ class Store:
                     'INVALID_REQUEST', f'connections must be between 1 and {download_module.MAX_SEGMENTS}')
             variant = self.catalog.selection(request['flavor'], request['system_sha256'], request['vendor_sha256'])
             return self.shown_download(uid, self.downloads.start(uid, variant, connections))
+        if operation in ('nvidia_driver_status', 'nvidia_driver_download', 'nvidia_driver_cancel', 'nvidia_driver_remove'):
+            require(set(request) == {'op'} and apk_fd is None, 'INVALID_REQUEST', 'Expected no fields')
+            if operation == 'nvidia_driver_status': return self.nvidia_driver.status()
+            if operation == 'nvidia_driver_cancel': return self.nvidia_driver.cancel()
+            require(not self.cache_moving() and not self.image_cache.error, 'BUSY',
+                    'Downloaded images are being moved or unavailable. Try again later.')
+            try:
+                if operation == 'nvidia_driver_download': return self.nvidia_driver.start()
+                # A running device has the image mounted as its vendor partition.
+                require(not any(r['state'] in ('Starting', 'Running', 'Frozen', 'Stopping') for r in self.data['runtimes']),
+                        'BUSY', 'Stop all devices before removing the NVIDIA driver image')
+                return self.nvidia_driver.remove()
+            except (OSError, RuntimeError) as error:
+                raise RequestError('BUSY', str(error))
         if operation == 'login_start':
             require(set(request) == {'op'} and apk_fd is None, 'INVALID_REQUEST', 'Expected no fields')
             return self.login_start(uid)

@@ -39,6 +39,10 @@ install -m 0644 "$TOOLS/source.properties" "$DEST/source.properties"
 cat > "$DEST/apksigner" <<'EOF'
 #!/bin/sh
 set -eu
-exec /usr/bin/java -jar "$(dirname "$0")/lib/apksigner.jar" "$@"
+here=$(dirname "$0")
+# The AppImage bundles a private runtime (jre/); packages use the host's Java.
+java=/usr/bin/java
+[ -x "$here/jre/bin/java" ] && java=$here/jre/bin/java
+exec "$java" -jar "$here/lib/apksigner.jar" "$@"
 EOF
 chmod 0755 "$DEST/apksigner"

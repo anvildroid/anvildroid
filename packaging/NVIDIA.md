@@ -70,3 +70,43 @@ single-plane 32-bit format with advertised LINEAR presentation support. Same-GPU
 NVIDIA desktops keep direct tiled imports. The Android 13 fork continues to use
 its native copy implementation. Live Android 16 measurements are recorded in
 `target/diagnostics/nvidia-presentation-20261017/REPORT.md`.
+
+## Native driver for GTX 900/10 series
+
+Venus needs the open NVIDIA kernel module, which starts at Turing. Maxwell,
+Pascal and Volta GPUs (PCI device ID 0x1340 up to, not including, 0x1e00) use a
+second backend, `nvidia-native` in `services/runtime-nvidia-native.py`: the
+default "nvidia-prolapse" mode of
+[Shiro836/waydroid-nvidia](https://github.com/Shiro836/waydroid-nvidia) (MIT).
+Mesa NVK and that project's backend run inside Android and talk to the kernel
+module through `/dev/nvidia*`. No host renderer process, payload or NVIDIA
+userspace library is involved.
+
+The drivers, gralloc, composer and ANGLE are modules of upstream's Android 13
+vendor image. AnvilDroid pins release `v0.2.0` by archive and image SHA-256,
+downloads it on request from the GitHub release (it is not part of any
+package) and stores it in the image cache as
+`nvidia-native-v0.2.0-vendor.img`. A device whose GPU is such a card boots
+with this image as its vendor layer instead of its own, with a separate
+writable layer (`vendor-upper-nvidia-native`); its own vendor image stays in
+place for Software rendering or another GPU. The worker checks the image
+identity properties, binds private copies of the NVIDIA device nodes and sets
+`ro.hardware.vulkan=nvidia`, `ro.hardware.egl=angle` and
+`ro.zygote.disable_gl_preload=true`.
+
+Limits: Android 13 (SDK 33) devices only, host driver 550 to 615,
+`nvidia-drm.modeset=1`, a Wayland session (not X11), managed devices only (not
+System Waydroid). Hardware video decode is off: the image's Codec2 service is
+started once and no Codec2 HAL is declared, as upstream does on GPUs without a
+supported decoder. Upstream's on-host release gate is not run. The upstream
+image must be re-pinned for a host driver newer than it knows.
+
+Controller requests: `nvidia_driver_status`, `nvidia_driver_download`,
+`nvidia_driver_cancel`, `nvidia_driver_remove` (no fields; nothing about the
+image comes from a client).
+
+Testing on other hardware: a root-owned `/etc/anvildroid/nvidia-backend`
+containing `native` or `venus` overrides the choice by GPU generation. The
+backend was verified this way on an RTX 2060 (open module 615.71.09, KWin on
+another GPU, cross-GPU copy presentation); it has not been run on a real
+GTX 900/10 card yet.

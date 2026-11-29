@@ -1084,6 +1084,8 @@ async function runQuickStart(action) {
     } else if (action === 'create') {
       const image = quickStartImage();
       if (!image) throw new Error('Download Android first');
+      await lazyFeatures.ensure('runtime');
+      createDeviceProfile = RuntimeSettings.recommendedDevice(image);
       await mutateController({op:'create_image', name:'My Android', flavor:image.flavor, system_sha256:image.images.system.sha256, vendor_sha256:image.images.vendor.sha256});
       await refreshApps();
     }
@@ -2221,6 +2223,8 @@ let controllerRefreshDone = Promise.resolve();
 let finishControllerRefresh = null;
 let controllerMutation = false;
 let reinstallTargetId = null;
+// Device identity chosen for the device being created; applied before Prepare.
+let createDeviceProfile = 'default';
 let controllerTimer = null;
 let runtimeUsageTimer = null, runtimeUsagePolling = false;
 let controllerError = '';
@@ -2709,6 +2713,7 @@ document.getElementById('available-runtime-images').addEventListener('click', as
     document.getElementById('controller-image').value = selectedValue;
     selectedImageLibraryId = selectedValue.startsWith('custom:') ? selectedValue.slice(7) : '';
     renderCreateImageHint();
+    renderCreateDeviceOptions();
     navigatePage('runtime', false);
     const panel = document.getElementById('runtime-create-panel');
     panel.open = true;
@@ -2787,6 +2792,42 @@ function renderCustomImageStatus() {
       : '';
   renderCustomUrlProgress();
 }
+function deviceProfileCatalog() {
+  return [existingRuntime, ...controllerRecords].find(record => record?.device?.profiles?.length)?.device.profiles || [];
+}
+function resolveCreateDevice() {
+  const value = document.getElementById('controller-device')?.value || 'auto';
+  return value === 'auto' ? RuntimeSettings.recommendedDevice(selectedImageEntry()) : value;
+}
+function renderCreateDeviceOptions() {
+  const select = document.getElementById('controller-device');
+  // runtime-settings.js loads with the Devices page, which shows this form.
+  if (!select || typeof RuntimeSettings === 'undefined') return;
+  // Reinstall keeps the identity saved for that device.
+  document.getElementById('controller-device-field').hidden = Boolean(reinstallTargetId);
+  document.getElementById('controller-device-hint').hidden = Boolean(reinstallTargetId);
+  const previous = select.value || 'auto';
+  // Before any device reports the catalog (first device on this computer),
+  // offer the phones Automatic can pick.
+  const catalog = deviceProfileCatalog();
+  const profiles = catalog.length ? catalog : Object.entries(RuntimeSettings.DEVICE_NAMES)
+    .map(([id, name]) => ({id, name, values:{manufacturer:'Google'}}));
+  const recommended = RuntimeSettings.recommendedDevice(selectedImageEntry());
+  const recommendedName = recommended === 'default' ? 'Original device'
+    : profiles.find(row => row.id === recommended)?.name || RuntimeSettings.DEVICE_NAMES[recommended] || recommended;
+  // Frequent re-renders must not close a list the user has open.
+  const key = JSON.stringify([recommendedName, profiles.map(row => [row.id, row.name])]);
+  if (select.dataset.catalog === key) return;
+  select.dataset.catalog = key;
+  const groups = new Map();
+  for (const row of profiles) {
+    const key = row.values?.manufacturer || 'Other';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  select.innerHTML = `<option value="auto">Automatic · ${escapeHtml(recommendedName)}</option><option value="default">Original device</option>${[...groups].map(([name, rows]) => `<optgroup label="${escapeHtml(name)}">${rows.map(row => `<option value="${escapeHtml(row.id)}">${escapeHtml(row.name)}</option>`).join('')}</optgroup>`).join('')}`;
+  select.value = ['auto', 'default', ...profiles.map(row => row.id)].includes(previous) ? previous : 'auto';
+}
 function renderCreateImageHint() {
   renderCustomImageStatus();
   const rawFlavor = document.getElementById('controller-image').value;
@@ -2817,6 +2858,10 @@ function renderCreateImageHint() {
 document.getElementById('controller-image').addEventListener('change', event => {
   selectedImageLibraryId = event.target.value.startsWith('custom:') ? event.target.value.slice(7) : '';
   renderCreateImageHint();
+  renderCreateDeviceOptions();
+});
+document.getElementById('runtime-create-panel').addEventListener('toggle', event => {
+  if (event.target.open) renderCreateDeviceOptions();
 });
 async function importCustomImage(folder = false) {
   if (runtimeBatchBusy || imageDownloadBusy || imageDownloadActive()) return;
@@ -2859,11 +2904,13 @@ function renderCustomUrlProgress() {
   status.setAttribute('role', failed ? 'alert' : 'status');
   if (busy) {
     const percent = known ? `${state.percent}%` : 'Waiting for total size';
-    const title = state.status === 'Connecting' ? 'Connecting...' : state.status === 'Cancelling' ? 'Cancelling download...' : importing ? escapeHtml(state.phase) : `Downloading custom ZIP... ${percent}`;
-    status.innerHTML = `<strong>${title}</strong>${importing ? '<progress class="runtime-progress" aria-label="Importing custom image"></progress><span>The ZIP is complete; validating images and running Waydroid CLI import. This step may take several minutes and cannot be cancelled.</span>' : `<progress class="runtime-progress" aria-label="Custom ZIP download" ${known ? `max="100" value="${Number(state.percent) || 0}"` : ''}></progress><span>${received} received${rate}</span>`}`;
+    // Separate system and vendor downloads name the part in progress; the percentage covers both.
+    const part = /(system|vendor) image/.exec(state.phase || '')?.[0];
+    const title = state.status === 'Connecting' ? 'Connecting...' : state.status === 'Cancelling' ? 'Cancelling download...' : importing ? escapeHtml(state.phase) : `Downloading ${part || 'custom ZIP'}... ${percent}`;
+    status.innerHTML = `<strong>${title}</strong>${importing ? '<progress class="runtime-progress" aria-label="Importing custom image"></progress><span>The download is complete; validating images and running Waydroid CLI import. This step may take several minutes and cannot be cancelled.</span>' : `<progress class="runtime-progress" aria-label="Custom image download" ${known ? `max="100" value="${Number(state.percent) || 0}"` : ''}></progress><span>${received} received${rate}</span>`}`;
     showProgressToast('custom-url', {
       title: importing ? 'Importing custom image' : state.status === 'Cancelling' ? 'Cancelling custom download' : 'Downloading custom image',
-      detail: importing ? 'Validating images and importing; this cannot be cancelled.' : received + ' received' + rate,
+      detail: importing ? 'Validating images and importing; this cannot be cancelled.' : (part ? part[0].toUpperCase() + part.slice(1) + ' · ' : '') + received + ' received' + rate,
       percent: importing || !known ? null : Number(state.percent) || 0,
       cancel: state.can_cancel ? cancelCustomImageUrl : null,
     });
@@ -2878,6 +2925,8 @@ function renderCustomUrlProgress() {
   button.textContent = busy ? (importing ? 'Importing...' : 'Downloading...') : failed || state.status === 'Cancelled' ? 'Resume download' : 'Download custom image';
   for (const id of ['btn-import-runtime-image', 'btn-import-runtime-folder', 'btn-import-runtime-url']) document.getElementById(id).disabled = busy || imageDownloadBusy || imageDownloadActive();
   document.getElementById('custom-image-url').readOnly = busy;
+  document.getElementById('custom-image-vendor-url').readOnly = busy;
+  document.getElementById('custom-image-url-split').disabled = busy;
 }
 async function cancelCustomImageUrl() {
   if (customUrlState?.status !== 'Downloading') return;
@@ -2890,10 +2939,25 @@ async function cancelCustomImageUrl() {
   refreshCustomImageUrlStatus();
 }
 document.getElementById('btn-cancel-custom-url').addEventListener('click', cancelCustomImageUrl);
+// Some releases publish system and vendor as two downloads; this toggle asks for both.
+function renderCustomUrlSplit() {
+  const split = document.getElementById('custom-image-url-split').checked;
+  const input = document.getElementById('custom-image-url');
+  document.getElementById('custom-image-vendor-url').hidden = !split;
+  input.placeholder = split ? 'https://example.com/system.zip' : 'https://example.com/waydroid-images.zip';
+  input.setAttribute('aria-label', split ? 'System image URL' : 'Custom image ZIP URL');
+}
+document.getElementById('custom-image-url-split').addEventListener('change', renderCustomUrlSplit);
 async function importCustomImageUrl() {
   const input = document.getElementById('custom-image-url');
   const url = input.value.trim();
-  if (!url.startsWith('https://')) { document.getElementById('custom-image-status').textContent = 'Enter a direct HTTPS URL for a ZIP containing system.img and vendor.img.'; return; }
+  const split = document.getElementById('custom-image-url-split').checked;
+  const vendorUrl = split ? document.getElementById('custom-image-vendor-url').value.trim() : null;
+  const invalid = split
+    ? (!url.startsWith('https://') || !vendorUrl.startsWith('https://') ? 'Enter direct HTTPS URLs for the system image and the vendor image (a ZIP holding each image, or the .img file).'
+      : url === vendorUrl ? 'The system and vendor URLs are the same. Enter the vendor image URL in the second field.' : '')
+    : !url.startsWith('https://') ? 'Enter a direct HTTPS URL for a ZIP containing system.img and vendor.img.' : '';
+  if (invalid) { document.getElementById('custom-image-status').textContent = invalid; return; }
   if (runtimeBatchBusy || imageDownloadBusy || imageDownloadActive()) return;
   document.getElementById('controller-image').value = 'CUSTOM';
   imageDownloadBusy = true;
@@ -2902,7 +2966,7 @@ async function importCustomImageUrl() {
   customUrlState = {status:'Connecting'};
   renderCreateImageHint();
   try {
-    customUrlState = await tauriInvoke('import_runtime_image_url', {url, name, connections:imageDownloadConnections()});
+    customUrlState = await tauriInvoke('import_runtime_image_url', {url, vendorUrl, name, connections:imageDownloadConnections()});
   } catch (error) {
     customUrlState = {status:'Failed', error:String(error)};
   } finally {
@@ -2926,6 +2990,8 @@ async function refreshCustomImageUrlStatus() {
       showAppToast(`${result.custom_name || 'Custom image'} is ready. Create a device from it to start Android.`, 'success');
       renderImageDownload(result);
       document.getElementById('custom-image-url').readOnly = false;
+      document.getElementById('custom-image-vendor-url').readOnly = false;
+      document.getElementById('custom-image-url-split').disabled = false;
       document.getElementById('btn-import-runtime-url').textContent = 'Download custom image';
       if (imageDownloadActive()) imageDownloadTimer = setTimeout(refreshImageDownload, 1000);
     } else {
@@ -3408,6 +3474,7 @@ function beginReinstall(id) {
   document.getElementById('controller-reinstall-cancel').hidden = false;
   document.getElementById('controller-image').value = 'installed';
   renderCreateImageHint();
+  renderCreateDeviceOptions();
   const panel = document.getElementById('runtime-create-panel');
   panel.open = true;
   panel.scrollIntoView({block:'center', behavior:'smooth'});
@@ -3727,8 +3794,11 @@ async function mutateController(request) {
       showProgressToast('runtime-create', {title:`Creating ${request.name}`, detail:'Step 1 of 3 · Setting up the runtime. Keep AnvilDroid open.', percent:null});
       document.getElementById('controller-name').value = '';
       document.getElementById('runtime-create-panel').open = false;
+      const device = createDeviceProfile;
+      createDeviceProfile = 'default';
       result = await RuntimeSettings.initialize(result, {
         send:controllerRequest,
+        device,
         progress:phase => {
           controllerPending.phase = phase;
           message.textContent = ({configuring:'Setting up the new runtime…', preparing:'Preparing images for the new runtime…', booting:'Starting the new Android device…'})[phase] + ' Keep AnvilDroid open until this finishes.';
@@ -3830,6 +3900,7 @@ function submitRuntimeCreate(event) {
     mutateController({op:'reinstall', id:reinstallTargetId, confirmed_name:name, flavor, system_sha256:selected.images.system.sha256, vendor_sha256:selected.images.vendor.sha256});
     return;
   }
+  createDeviceProfile = resolveCreateDevice();
   if (flavor === 'installed') { mutateController({ op: 'create', name }); return; }
   const state = selectedImage || imageDownloadState;
   if (state?.status !== 'Ready' || state.flavor !== flavor) {
@@ -3845,6 +3916,7 @@ function cancelReinstall() {
   document.querySelector('#runtime-create-panel > summary').textContent = '+ New device';
   document.getElementById('controller-create-button').textContent = 'Create device';
   document.getElementById('controller-reinstall-cancel').hidden = true;
+  renderCreateDeviceOptions();
 }
 document.getElementById('controller-reinstall-cancel').addEventListener('click', cancelReinstall);
 document.getElementById('controller-create').addEventListener('submit', submitRuntimeCreate);
@@ -3947,6 +4019,7 @@ function handleRuntimeAction(event) {
     if (value) mutateController({op:'resources_set', id, ...value});
   }
   else if (button.dataset.controllerOp === 'gpu_check') checkRuntimeGraphics(button.dataset.controllerId);
+  else if (button.dataset.controllerOp === 'nvidia_driver') nvidiaDriverAction(button.dataset.nvidiaDriver);
   else if (button.dataset.controllerOp === 'camera_set') saveRuntimeCamera(button.dataset.controllerId);
   else if (button.dataset.controllerOp === 'gpu_set') {
     const id = button.dataset.controllerId;
@@ -4507,6 +4580,41 @@ function resourceControlsDisabled(record, busy) {
   return busy || !['Prepared', 'Stopped', 'Error', 'Running', 'Frozen'].includes(record.state) || !record.resources?.host?.supported;
 }
 
+// GTX 900/10 series cards use a native NVIDIA driver that ships as one shared
+// vendor image. The controller pins and verifies it; the GUI only asks for it.
+let nvidiaDriver = null;
+let nvidiaDriverTimer = null;
+let nvidiaDriverAsked = false;
+const nvidiaDriverWorking = state => ['Downloading', 'Installing'].includes(state?.status);
+const megabytes = bytes => `${Math.round((bytes || 0) / 1e6)} MB`;
+
+function renderNvidiaDriver(record, busy) {
+  const report = record.gpu?.nvidia_native;
+  if (!report) return '';
+  if (!nvidiaDriver && !nvidiaDriverAsked) { nvidiaDriverAsked = true; nvidiaDriverAction('status'); }
+  const state = nvidiaDriver || {status:'Idle', installed:report.image.installed, download_bytes:report.image.download_bytes, image_bytes:report.image.image_bytes, received_bytes:0};
+  const button = (action, label, disabled = false) => `<button class="btn btn-quiet" data-controller-op="nvidia_driver" data-nvidia-driver="${action}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+  if (state.status === 'Downloading') return `<div class="runtime-gpu-warning" role="status"><p>Downloading the NVIDIA driver image… ${megabytes(state.received_bytes)} of ${megabytes(state.download_bytes)}</p>${button('cancel', 'Cancel')}</div>`;
+  if (state.status === 'Installing') return `<div class="runtime-gpu-warning" role="status"><p>Checking and installing the NVIDIA driver image…</p></div>`;
+  if (state.installed) return `<p class="hint">NVIDIA driver image ${escapeHtml(state.version || report.upstream_version)} is installed (${megabytes(state.image_bytes)} on disk). ${button('remove', 'Remove', busy)}</p>`;
+  return `<div class="runtime-gpu-warning" role="note"><p>${state.status === 'Failed' ? `Download failed: ${escapeHtml(state.error || 'unknown error')}. ` : ''}This NVIDIA GPU uses the experimental native NVIDIA driver (GTX 900/10 series). It needs a driver image: ${megabytes(state.download_bytes)} to download, ${megabytes(state.image_bytes)} on disk. Android 13 devices only; video is decoded on the CPU.</p>${button('download', state.status === 'Failed' ? 'Try again' : 'Download driver image')}</div>`;
+}
+
+async function nvidiaDriverAction(action) {
+  const was = nvidiaDriver;
+  try { nvidiaDriver = await controllerRequest({op:`nvidia_driver_${action}`}); }
+  catch (error) { if (action !== 'status') showAppToast(`NVIDIA driver image: ${error}`, 'error'); return; }
+  clearTimeout(nvidiaDriverTimer);
+  if (nvidiaDriverWorking(nvidiaDriver)) nvidiaDriverTimer = setTimeout(() => nvidiaDriverAction('status'), 1000);
+  else if (nvidiaDriverWorking(was) || action === 'remove') {
+    if (nvidiaDriver.installed) showAppToast('NVIDIA driver image installed. Select the NVIDIA GPU and start the device.', 'success');
+    else if (nvidiaDriver.status === 'Failed') showAppToast(`NVIDIA driver image: ${nvidiaDriver.error}`, 'error');
+    refreshController();  // device lists show whether the GPU is ready now
+    return;
+  }
+  renderController();
+}
+
 function renderGpuControls(record, busy) {
   if (!record.gpu) return `<p class="runtime-blocked">${escapeHtml(record.gpuError || 'Loading GPU configuration…')}</p>`;
   const selected = runtimeGpuDraft.get(record.id) || record.gpu.selection;
@@ -4521,7 +4629,8 @@ function renderGpuControls(record, busy) {
     ${devices.map(d => `<option value="${escapeHtml(d.node)}" ${d.node === selected ? 'selected' : ''} ${d.selectable ? '' : 'disabled'}>${escapeHtml(d.driver || 'Unknown driver')}${d.experimental ? ' · Experimental' : ''} · ${escapeHtml(d.node)} · ${escapeHtml(d.vendor_id || '?')}:${escapeHtml(d.device_id || '?')}${d.selectable ? '' : ' · ' + escapeHtml(d.reason || 'unsupported / unavailable')}</option>`).join('')}
   </select></label><button class="btn btn-quiet" data-controller-op="gpu_set" data-controller-id="${escapeHtml(record.id)}" ${busy || !canConfigure ? 'disabled' : ''}>${['Running', 'Frozen'].includes(record.state) ? 'Save & restart' : 'Save graphics'}</button></div>
   ${record.gpu.software_supported ? `<p class="hint">${escapeHtml('Selects compatible hardware automatically.')}</p>` : ''}
-  ${record.gpu.nvidia ? `<details class="runtime-graphics"><summary>NVIDIA compatibility</summary><p class="hint">${escapeHtml(record.gpu.nvidia.detail)}</p><ul>${record.gpu.nvidia.checks.map(c => `<li>${escapeHtml(c.status)}: ${escapeHtml(c.detail)}</li>`).join('')}</ul></details>` : ''}
+  ${renderNvidiaDriver(record, busy)}
+  ${(record.gpu.nvidia_native || record.gpu.nvidia) ? (nv => `<details class="runtime-graphics"><summary>NVIDIA compatibility</summary><p class="hint">${escapeHtml(nv.detail)}</p><ul>${nv.checks.map(c => `<li>${escapeHtml(c.status)}: ${escapeHtml(c.detail)}</li>`).join('')}</ul></details>`)(record.gpu.nvidia_native || record.gpu.nvidia) : ''}
   <p class="hint">${['Running', 'Frozen'].includes(record.state) ? 'Saving restarts Android.' : stopped ? 'Applies on next start.' : 'Prepare device to change GPU.'}</p>`;;
 }
 

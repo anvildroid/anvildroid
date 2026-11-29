@@ -14,13 +14,21 @@ COMMAND_PACKAGES = {
 }
 
 
-def missing_commands():
-    return [command for command in COMMAND_PACKAGES if shutil.which(command) is None]
+# The controller's own PATH (systemd unit, setup helper). Searched explicitly:
+# pkexec gives the setup helper a minimal PATH without the private tools
+# directory, and user-writable directories (Homebrew, ~/Android/Sdk) must never
+# provide programs that root runs.
+TOOLS_DIR = Path('/usr/local/lib/anvildroid-controller/tools')
+CONTROLLER_PATH = f'{TOOLS_DIR}:/usr/sbin:/usr/bin:/sbin:/bin'
+
+
+def missing_commands(path=CONTROLLER_PATH):
+    return [command for command in COMMAND_PACKAGES if shutil.which(command, path=path) is None]
 
 
 # Package names on other package managers, keyed by the Debian name above.
-# None: the distribution has no package for it; AnvilDroid's own package
-# bundles that tool (aapt, apksigner). Names are release-independent so one
+# None: the distribution has no package for it; AnvilDroid's own package (and
+# the AppImage, see scripts/stage-host-tools.sh) bundles that tool (aapt, apksigner). Names are release-independent so one
 # table serves every Fedora release (43 onwards), openSUSE and Arch.
 DISTRO_PACKAGES = {
     'dnf': {'mount': 'util-linux-core', 'iproute2': 'iproute', 'default-jre-headless': 'java-headless',

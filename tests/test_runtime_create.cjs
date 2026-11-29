@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {initialize} = require('../crates/anvildroid-gui/src-frontend/runtime-settings.js');
+const {initialize, recommendedDevice} = require('../crates/anvildroid-gui/src-frontend/runtime-settings.js');
 
 const initial = () => ({id:'r-'+'a'.repeat(32),name:'New Android',state:'Allocated',job:null});
 function fixture(failure, pending = 1) {
@@ -15,6 +15,11 @@ function fixture(failure, pending = 1) {
       calls.push(request.op);
       if (request.op === failure) throw new Error('Fixture rejected '+failure);
       if (request.op === 'display_set') return {mode:'desktop'};
+      if (request.op === 'device_info') return {profile:'default',revision:'rev-1'};
+      if (request.op === 'device_set') {
+        assert.equal(request.revision,'rev-1');assert.equal(request.custom,null);
+        return {profile:request.profile,revision:'rev-2'};
+      }
       if (request.op === 'prepare' || request.op === 'start') {
         if (request.op === 'start') {
           assert.equal(record.state,'Prepared');
@@ -61,6 +66,29 @@ for (const failure of ['display_set','prepare','prepare-job','start','start-job'
     if (failure.endsWith('-job')) assert.equal(f.updates.at(-1).state,'Error');
   });
 }
+
+test('chosen device identity is saved before images are prepared',async()=>{
+  const f=fixture();
+  const result=await initialize(initial(),{...f.options,device:'pixel-7'});
+  assert.deepEqual(f.calls.slice(0,4),['display_set','device_info','device_set','prepare']);
+  assert.equal(result.device.profile,'pixel-7');
+});
+
+test('device identity failure stops before Prepare and names the recovery',async()=>{
+  const f=fixture('device_set');
+  await assert.rejects(initialize(initial(),{...f.options,device:'pixel-7'}),error=>
+    error.message.includes('device identity setup') && error.message.includes('Prepare'));
+  assert.ok(!f.calls.includes('prepare'));
+});
+
+test('automatic device identity follows the image Android version',()=>{
+  const image=(flavor,file)=>({flavor,images:{system:{filename:file}}});
+  assert.equal(recommendedDevice(image('GAPPS','lineage-20.0-20260927-GAPPS-waydroid_x86_64-system.zip')),'pixel-7');
+  assert.equal(recommendedDevice(image('VANILLA','lineage-18.1-20250301-VANILLA-waydroid_x86_64-system.zip')),'pixel-5');
+  assert.equal(recommendedDevice(image('VANILLA','lineage-19.1-20250301-VANILLA-waydroid_x86_64-system.zip')),'default');
+  assert.equal(recommendedDevice(image('CUSTOM','lineage-20.0-x-system.zip')),'default');
+  assert.equal(recommendedDevice(null),'default');
+});
 
 test('preparation may exceed the six-minute boot timeout before automatic start',async()=>{
   const f=fixture(null,8);

@@ -83,7 +83,11 @@ Then `sudo nixos-rebuild switch`. Details and options:
 **AppImage (any distribution):** download `AnvilDroid-<version>-x86_64.AppImage`
 from the [latest release](https://github.com/anvildroid/anvildroid/releases/latest),
 make it executable and run it. It installs the runtime controller on first use
-(administrator approval required).
+(administrator approval required). The AppImage carries its own `aapt`,
+`apksigner`, Java runtime, `slirp4netns` and `patchelf`, so immutable systems
+such as Fedora Atomic and Bazzite only need LXC and nftables from the base
+image. Tools in user-writable locations (Homebrew, `~/Android/Sdk`) are never
+used: the controller runs them as root.
 
 Single packages (`.deb`, `.rpm`, `.pkg.tar.zst`) are also attached to each
 release.
@@ -169,6 +173,7 @@ AnvilDroid builds on [Waydroid](https://github.com/waydroid/waydroid),
 the [Android Open Source Project](https://source.android.com/) and
 [LineageOS](https://github.com/LineageOS),
 [quinovax/waydroid-nvidia](https://github.com/quinovax/waydroid-nvidia),
+[Shiro836/waydroid-nvidia](https://github.com/Shiro836/waydroid-nvidia),
 [Mesa](https://gitlab.freedesktop.org/mesa/mesa),
 [virglrenderer](https://gitlab.freedesktop.org/virgl/virglrenderer),
 [ANGLE](https://github.com/google/angle),

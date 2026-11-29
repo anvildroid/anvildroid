@@ -21,6 +21,9 @@ REQUIRED = (
     'native/lxc-templates/config_base', 'native/lxc-templates/config_3', 'native/lxc-templates/waydroid.seccomp',
     'native/anvildroid-apps.rc', 'native/anvildroid-apps.sh',
     'native/anvildroid-tasks.rc', 'native/anvildroid-tasks.sh',
+    'target/host-tools/.anvildroid-bundle', 'target/host-tools/aapt', 'target/host-tools/apksigner',
+    'target/host-tools/slirp4netns', 'target/host-tools/patchelf', 'target/host-tools/jre/bin/java',
+    'target/host-tools/licenses/SOURCES.txt',
     'usr/lib/gstreamer-1.0/libgstapp.so',
     'usr/lib/gstreamer-1.0/libgstcoreelements.so', 'usr/libexec/gst-plugin-scanner',
 )
@@ -34,6 +37,35 @@ HOST_LIBRARIES = {
     'libX11.so.6', 'libX11-xcb.so.1', 'libxcb.so.1',
     'libdrm.so.2', 'libgbm.so.1', 'libwayland-client.so.0',
 }
+
+
+def validate_host_tools(root, glibc_max=None):
+    """The private tools the setup helper installs: manifest, glibc baseline, smoke run."""
+    tools = root / 'target/host-tools'
+    spec = importlib.util.spec_from_file_location('setup_waydroid', root / 'scripts/setup-waydroid.py')
+    setup = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(setup)
+    entries = setup.bundle_entries(tools)
+    observed = (0, 0)
+    for kind, _, relative in entries:
+        path = tools / relative
+        if kind != 'sha256':
+            continue
+        with path.open('rb') as stream:
+            if stream.read(4) != b'\x7fELF':
+                continue
+        output = subprocess.check_output(['readelf', '--version-info', str(path)], text=True, timeout=15)
+        versions = [tuple(map(int, m.split('.'))) for m in re.findall(r'\bGLIBC_(\d+\.\d+(?:\.\d+)?)\b', output)]
+        required = max(versions, default=(0, 0))
+        observed = max(observed, required)
+        if glibc_max and required > glibc_max:
+            raise RuntimeError(f'host-tools/{relative} requires glibc {".".join(map(str, required))}, above requested baseline')
+    for command in (['java', '-version'], ['apksigner', 'version'], ['aapt', 'version'],
+                    ['slirp4netns', '--version'], ['patchelf', '--version']):
+        result = subprocess.run([str(tools / command[0]), *command[1:]], capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            raise RuntimeError(f'Bundled {command[0]} failed: {result.stderr[-500:]}')
+    return observed
 
 
 def validate(root, glibc_max=None):
@@ -87,6 +119,7 @@ def validate(root, glibc_max=None):
             observed = max(observed, required)
             if glibc_max and required > glibc_max:
                 raise RuntimeError(f'{path.relative_to(root)} requires glibc {".".join(map(str, required))}, above requested baseline')
+    observed = max(observed, validate_host_tools(root, glibc_max))
     # Only the bundled CLI is under test: never install a controller (pkexec)
     # on the build host.
     result = subprocess.run([str(root / 'AppRun.wrapped'), '--cli', '--help'],
