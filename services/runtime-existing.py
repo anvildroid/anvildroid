@@ -568,6 +568,12 @@ class ExistingRuntime:
             if not result['system_nvidia_supported'] and (device.get('vendor_id') == '0x10de' or device.get('driver') == 'nvidia'):
                 device['selectable'] = False
                 device['reason'] = 'Restart waydroid-container.service to activate AnvilDroid NVIDIA integration.'
+            if device.get('backend') == 'nvidia-native':
+                # Its driver is a vendor image, and System Waydroid owns that image.
+                device['selectable'] = False
+                device['reason'] = ('NVIDIA · This GPU needs the native NVIDIA driver, '
+                                    'which is available for AnvilDroid devices only.')
+        result['nvidia_native'] = None
         result['selection'] = self.config().get('waydroid', 'drm_device', fallback='auto') or 'auto'
         return result
 
@@ -594,6 +600,7 @@ class ExistingRuntime:
         except (OSError, RuntimeError):
             return False
         return (device.get('node') == node and node.startswith('/dev/dri/') and
+                not gpu.is_nvidia_native(node) and
                 (gpu.nvidia.system_integration_available() or
                  (device.get('driver') != 'nvidia' and device.get('vendor_id') != '0x10de')))
 
@@ -607,7 +614,8 @@ class ExistingRuntime:
         # while it is still usable.
         kept = keep_gpu and self.usable_gpu(cfg.get('waydroid', 'drm_device', fallback=''))
         # Prefer Mesa; NVIDIA is eligible only with the live service hooks.
-        device = None if kept else gpu.automatic_device(include_nvidia=gpu.nvidia.system_integration_available())
+        device = None if kept else gpu.automatic_device(include_nvidia=gpu.nvidia.system_integration_available(),
+                                                        include_native=False)
         if device:
             node = device['node']
             cfg.set('waydroid', 'drm_device', node)
@@ -901,9 +909,13 @@ class ExistingRuntime:
                 if request['node'] == 'software':
                     raise RuntimeError('Software compatibility is available only for managed runtimes with a supported image')
                 integrated = gpu.nvidia.system_integration_available()
-                selected = (gpu.automatic_device(include_nvidia=integrated) if request['node'] == 'auto'
-                            else gpu.choose(request['node']))
+                selected = (gpu.automatic_device(include_nvidia=integrated, include_native=False)
+                            if request['node'] == 'auto' else gpu.choose(request['node']))
                 if not selected: raise RuntimeError('No supported Mesa GPU is available for System Waydroid')
+                if gpu.is_nvidia_native(selected['node']):
+                    # Its driver replaces the vendor image, which System Waydroid owns.
+                    raise RuntimeError('This NVIDIA GPU needs the native NVIDIA driver, which is available '
+                                       'for AnvilDroid devices only, not System Waydroid')
                 if not integrated and (selected.get('driver') == 'nvidia' or selected.get('vendor_id') == '0x10de'):
                     raise RuntimeError('Restart waydroid-container.service to activate AnvilDroid NVIDIA integration')
                 node = selected['node']

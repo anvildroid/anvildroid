@@ -10,6 +10,9 @@ import importlib.util
 _nv_spec = importlib.util.spec_from_file_location('runtime_nvidia', Path(__file__).with_name('runtime-nvidia.py'))
 nvidia = importlib.util.module_from_spec(_nv_spec)
 _nv_spec.loader.exec_module(nvidia)
+_native_spec = importlib.util.spec_from_file_location('runtime_nvidia_native', Path(__file__).with_name('runtime-nvidia-native.py'))
+nvidia_native = importlib.util.module_from_spec(_native_spec)
+_native_spec.loader.exec_module(nvidia_native)
 
 
 def surfaceflinger_properties(props):
@@ -122,6 +125,19 @@ def is_nvidia(node):
     return any(d['node'] == node and d['driver'] == 'nvidia' for d in inventory())
 
 
+def is_nvidia_native(node):
+    """NVIDIA GPUs older than Turing run the in-guest driver, not Venus."""
+    return any(d['node'] == node and d['driver'] == 'nvidia' and nvidia_native.selected(d.get('device_id'))
+               for d in inventory())
+
+
+def instance_sdk(instance):
+    try:
+        return json.loads((instance / 'support/compatibility.json').read_text()).get('sdk')
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def nvidia_ready(report):
     required = {'kernel_module', 'driver', 'modeset', 'udmabuf', 'payload'}
     return bool(report and all(next((c['status'] for c in report['checks'] if c['id'] == key), None) == 'ok'
@@ -175,18 +191,31 @@ def info(instance):
     selected = json.loads(path.read_text()) if path.exists() else {'node': 'auto'}
     devices = inventory()
     nvidia_status = nvidia.preflight() if any(d['vendor_id'] == '0x10de' for d in devices) else None
+    native_status = None
+    sdk = instance_sdk(instance)
     for device in devices:
         experimental = device['vendor_id'] == '0x10de' or device['driver'] in ('nvidia', 'nouveau')
+        native = device['driver'] == 'nvidia' and nvidia_native.selected(device.get('device_id'))
+        if native and native_status is None:
+            native_status = nvidia_native.preflight()
+        status = native_status if native else nvidia_status
         device['experimental'] = experimental
-        device['reason'] = ('NVIDIA · Experimental — ' + nvidia_status['detail']
-                            if experimental and nvidia_status else
+        device['backend'] = ('nvidia-native' if native else 'nvidia-venus') if device['driver'] == 'nvidia' else None
+        device['reason'] = ('NVIDIA · Experimental — ' + status['detail']
+                            if experimental and status else
                             'NVIDIA · Experimental — backend not enabled' if experimental else None)
+        ready = (nvidia_native.prerequisites_ready(native_status) and sdk in (None, 33)
+                 if native else nvidia_ready(nvidia_status))
         device['selectable'] = device['available'] and ((not experimental and device['driver'] in DRIVERS)
-                                  or (device['driver'] == 'nvidia' and device['node'].startswith('/dev/dri/') and nvidia_ready(nvidia_status)))
+                                  or (device['driver'] == 'nvidia' and device['node'].startswith('/dev/dri/') and ready))
+        if native and sdk not in (None, 33):
+            device['reason'] = ('NVIDIA · Experimental — this GPU needs the native NVIDIA driver, '
+                                'which supports Android 13 devices only.')
         if device['driver'] == 'nvidia' and device['node'].startswith('/dev/nvidia'):
             device['reason'] = 'NVIDIA detected, but no DRM render node. Enable nvidia-drm.modeset=1 on the host.'
     return {'selection': selected['node'], 'devices': devices,
-            'software_supported': software_supported(instance), 'nvidia': nvidia_status}
+            'software_supported': software_supported(instance), 'nvidia': nvidia_status,
+            'nvidia_native': native_status}
 
 
 def choose(node):
@@ -199,7 +228,12 @@ def choose(node):
     if venus:
         if not node.startswith('/dev/dri/'):
             raise RuntimeError('NVIDIA DRM render node missing; enable nvidia-drm.modeset=1 on the host')
-        if not nvidia_ready(nvidia.preflight()):
+        if nvidia_native.selected(device.get('device_id')):
+            # The driver image is a separate download; a start without it
+            # names that step instead of refusing the selection here.
+            if not nvidia_native.prerequisites_ready(nvidia_native.preflight()):
+                raise RuntimeError('Native NVIDIA driver prerequisites are not ready; inspect Graphics compatibility checks')
+        elif not nvidia_ready(nvidia.preflight()):
             raise RuntimeError('NVIDIA Venus prerequisites are not ready; inspect Graphics compatibility checks')
     if not device or not device['available'] or (not venus and (device['vendor_id'] == '0x10de' or device['driver'] not in DRIVERS)):
         raise RuntimeError('GPU is unavailable or its driver is unsupported')
@@ -209,12 +243,21 @@ def choose(node):
     return {key: device[key] for key in ('node', 'identity', 'vendor_id', 'device_id', 'driver')}
 
 
-def automatic_device(include_nvidia=True):
-    """Prefer a supported Mesa GPU, then a ready NVIDIA Venus render node."""
+def automatic_device(include_nvidia=True, sdk=None, include_native=True):
+    """Prefer a supported Mesa GPU, then a ready NVIDIA render node.
+
+    A pre-Turing NVIDIA GPU is chosen only when its native driver image is
+    installed and the device runs Android 13; Venus is never tried on it."""
     devices = inventory()
     candidates = [d for d in devices if d['available'] and d['driver'] in DRIVERS and d['vendor_id'] != '0x10de']
     if include_nvidia:
-        candidates += [d for d in devices if d['available'] and d['driver'] == 'nvidia' and d['node'].startswith('/dev/dri/')]
+        for device in devices:
+            if not (device['available'] and device['driver'] == 'nvidia' and device['node'].startswith('/dev/dri/')):
+                continue
+            if nvidia_native.selected(device.get('device_id')) and not (
+                    include_native and sdk in (None, 33) and nvidia_native.installed()):
+                continue
+            candidates.append(device)
     for device in candidates:
         try:
             return choose(device['node'])
@@ -229,7 +272,7 @@ def resolve(instance):
     if selected['node'] == 'software':
         return None
     if selected['node'] == 'auto':
-        device = automatic_device()
+        device = automatic_device(sdk=instance_sdk(instance))
         return device['node'] if device else None
     try:
         current = choose(selected['node'])
@@ -251,6 +294,8 @@ RENDERER_PROPERTY_KEYS = (
 
 
 def properties(props, node, software='angle-pastel'):
+    if node and is_nvidia_native(node):
+        return nvidia_native.properties(props, node)
     if node and is_nvidia(node):
         return nvidia.properties(props)
     keys = tuple(key + '=' for key in RENDERER_PROPERTY_KEYS)

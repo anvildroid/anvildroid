@@ -302,6 +302,8 @@ class Integration:
             self.ime_deadline = time.monotonic() + 300 if runtime.desktop_overlay() else None
             if self.nvidia:
                 gpu.choose(node)
+                if gpu.is_nvidia_native(node):
+                    raise RuntimeError('This NVIDIA GPU needs the native NVIDIA driver, which System Waydroid cannot use')
                 self.dri_node = node
                 gpu.nvidia.trusted_payload()
                 # The native X11 adapter also provides a private endpoint;

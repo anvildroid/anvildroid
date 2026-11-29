@@ -176,6 +176,15 @@ pub enum Request {
     },
     #[serde(rename = "image_download_status")]
     ImageDownloadStatus {},
+    /// The native NVIDIA driver image (GTX 900/10 series), shared by all devices.
+    #[serde(rename = "nvidia_driver_status")]
+    NvidiaDriverStatus {},
+    #[serde(rename = "nvidia_driver_download")]
+    NvidiaDriverDownload {},
+    #[serde(rename = "nvidia_driver_cancel")]
+    NvidiaDriverCancel {},
+    #[serde(rename = "nvidia_driver_remove")]
+    NvidiaDriverRemove {},
     #[serde(rename = "data_location")]
     DataLocation {},
     /// `path: None` returns new devices to the controller folder.
@@ -766,6 +775,20 @@ mod tests {
             for (key, privileged) in [("uid", serde_json::json!(0)), ("socket", serde_json::json!("/tmp/fake")), ("command", serde_json::json!("id"))] {
                 let mut invalid = value.clone();
                 invalid[key] = privileged;
+                assert!(serde_json::from_value::<Request>(invalid).is_err());
+            }
+        }
+    }
+    #[test]
+    fn nvidia_driver_requests_carry_no_caller_fields() {
+        for op in ["nvidia_driver_status", "nvidia_driver_download", "nvidia_driver_cancel", "nvidia_driver_remove"] {
+            let value = serde_json::json!({"op": op});
+            let request: Request = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(request).unwrap(), value);
+            // The image is pinned by the controller: no URL, path or hash comes from a client.
+            for key in ["url", "path", "sha256", "id"] {
+                let mut invalid = value.clone();
+                invalid[key] = serde_json::json!("x");
                 assert!(serde_json::from_value::<Request>(invalid).is_err());
             }
         }

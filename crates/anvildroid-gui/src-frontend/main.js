@@ -4019,6 +4019,7 @@ function handleRuntimeAction(event) {
     if (value) mutateController({op:'resources_set', id, ...value});
   }
   else if (button.dataset.controllerOp === 'gpu_check') checkRuntimeGraphics(button.dataset.controllerId);
+  else if (button.dataset.controllerOp === 'nvidia_driver') nvidiaDriverAction(button.dataset.nvidiaDriver);
   else if (button.dataset.controllerOp === 'camera_set') saveRuntimeCamera(button.dataset.controllerId);
   else if (button.dataset.controllerOp === 'gpu_set') {
     const id = button.dataset.controllerId;
@@ -4579,6 +4580,41 @@ function resourceControlsDisabled(record, busy) {
   return busy || !['Prepared', 'Stopped', 'Error', 'Running', 'Frozen'].includes(record.state) || !record.resources?.host?.supported;
 }
 
+// GTX 900/10 series cards use a native NVIDIA driver that ships as one shared
+// vendor image. The controller pins and verifies it; the GUI only asks for it.
+let nvidiaDriver = null;
+let nvidiaDriverTimer = null;
+let nvidiaDriverAsked = false;
+const nvidiaDriverWorking = state => ['Downloading', 'Installing'].includes(state?.status);
+const megabytes = bytes => `${Math.round((bytes || 0) / 1e6)} MB`;
+
+function renderNvidiaDriver(record, busy) {
+  const report = record.gpu?.nvidia_native;
+  if (!report) return '';
+  if (!nvidiaDriver && !nvidiaDriverAsked) { nvidiaDriverAsked = true; nvidiaDriverAction('status'); }
+  const state = nvidiaDriver || {status:'Idle', installed:report.image.installed, download_bytes:report.image.download_bytes, image_bytes:report.image.image_bytes, received_bytes:0};
+  const button = (action, label, disabled = false) => `<button class="btn btn-quiet" data-controller-op="nvidia_driver" data-nvidia-driver="${action}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+  if (state.status === 'Downloading') return `<div class="runtime-gpu-warning" role="status"><p>Downloading the NVIDIA driver image… ${megabytes(state.received_bytes)} of ${megabytes(state.download_bytes)}</p>${button('cancel', 'Cancel')}</div>`;
+  if (state.status === 'Installing') return `<div class="runtime-gpu-warning" role="status"><p>Checking and installing the NVIDIA driver image…</p></div>`;
+  if (state.installed) return `<p class="hint">NVIDIA driver image ${escapeHtml(state.version || report.upstream_version)} is installed (${megabytes(state.image_bytes)} on disk). ${button('remove', 'Remove', busy)}</p>`;
+  return `<div class="runtime-gpu-warning" role="note"><p>${state.status === 'Failed' ? `Download failed: ${escapeHtml(state.error || 'unknown error')}. ` : ''}This NVIDIA GPU uses the experimental native NVIDIA driver (GTX 900/10 series). It needs a driver image: ${megabytes(state.download_bytes)} to download, ${megabytes(state.image_bytes)} on disk. Android 13 devices only; video is decoded on the CPU.</p>${button('download', state.status === 'Failed' ? 'Try again' : 'Download driver image')}</div>`;
+}
+
+async function nvidiaDriverAction(action) {
+  const was = nvidiaDriver;
+  try { nvidiaDriver = await controllerRequest({op:`nvidia_driver_${action}`}); }
+  catch (error) { if (action !== 'status') showAppToast(`NVIDIA driver image: ${error}`, 'error'); return; }
+  clearTimeout(nvidiaDriverTimer);
+  if (nvidiaDriverWorking(nvidiaDriver)) nvidiaDriverTimer = setTimeout(() => nvidiaDriverAction('status'), 1000);
+  else if (nvidiaDriverWorking(was) || action === 'remove') {
+    if (nvidiaDriver.installed) showAppToast('NVIDIA driver image installed. Select the NVIDIA GPU and start the device.', 'success');
+    else if (nvidiaDriver.status === 'Failed') showAppToast(`NVIDIA driver image: ${nvidiaDriver.error}`, 'error');
+    refreshController();  // device lists show whether the GPU is ready now
+    return;
+  }
+  renderController();
+}
+
 function renderGpuControls(record, busy) {
   if (!record.gpu) return `<p class="runtime-blocked">${escapeHtml(record.gpuError || 'Loading GPU configuration…')}</p>`;
   const selected = runtimeGpuDraft.get(record.id) || record.gpu.selection;
@@ -4593,7 +4629,8 @@ function renderGpuControls(record, busy) {
     ${devices.map(d => `<option value="${escapeHtml(d.node)}" ${d.node === selected ? 'selected' : ''} ${d.selectable ? '' : 'disabled'}>${escapeHtml(d.driver || 'Unknown driver')}${d.experimental ? ' · Experimental' : ''} · ${escapeHtml(d.node)} · ${escapeHtml(d.vendor_id || '?')}:${escapeHtml(d.device_id || '?')}${d.selectable ? '' : ' · ' + escapeHtml(d.reason || 'unsupported / unavailable')}</option>`).join('')}
   </select></label><button class="btn btn-quiet" data-controller-op="gpu_set" data-controller-id="${escapeHtml(record.id)}" ${busy || !canConfigure ? 'disabled' : ''}>${['Running', 'Frozen'].includes(record.state) ? 'Save & restart' : 'Save graphics'}</button></div>
   ${record.gpu.software_supported ? `<p class="hint">${escapeHtml('Selects compatible hardware automatically.')}</p>` : ''}
-  ${record.gpu.nvidia ? `<details class="runtime-graphics"><summary>NVIDIA compatibility</summary><p class="hint">${escapeHtml(record.gpu.nvidia.detail)}</p><ul>${record.gpu.nvidia.checks.map(c => `<li>${escapeHtml(c.status)}: ${escapeHtml(c.detail)}</li>`).join('')}</ul></details>` : ''}
+  ${renderNvidiaDriver(record, busy)}
+  ${(record.gpu.nvidia_native || record.gpu.nvidia) ? (nv => `<details class="runtime-graphics"><summary>NVIDIA compatibility</summary><p class="hint">${escapeHtml(nv.detail)}</p><ul>${nv.checks.map(c => `<li>${escapeHtml(c.status)}: ${escapeHtml(c.detail)}</li>`).join('')}</ul></details>`)(record.gpu.nvidia_native || record.gpu.nvidia) : ''}
   <p class="hint">${['Running', 'Frozen'].includes(record.state) ? 'Saving restarts Android.' : stopped ? 'Applies on next start.' : 'Prepare device to change GPU.'}</p>`;;
 }
 

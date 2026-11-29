@@ -173,6 +173,7 @@ AnvilDroid builds on [Waydroid](https://github.com/waydroid/waydroid),
 the [Android Open Source Project](https://source.android.com/) and
 [LineageOS](https://github.com/LineageOS),
 [quinovax/waydroid-nvidia](https://github.com/quinovax/waydroid-nvidia),
+[Shiro836/waydroid-nvidia](https://github.com/Shiro836/waydroid-nvidia),
 [Mesa](https://gitlab.freedesktop.org/mesa/mesa),
 [virglrenderer](https://gitlab.freedesktop.org/virgl/virglrenderer),
 [ANGLE](https://github.com/google/angle),

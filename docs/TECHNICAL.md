@@ -188,6 +188,14 @@ creates the release. `workflow_dispatch` validates packages without publishing.
 - **NVIDIA/Venus** requires an Android 13 image, driver 535+,
   `nvidia-drm.modeset=1`, desktop-user access to `/dev/udmabuf`, exactly one
   NVIDIA GPU and the matching Vulkan ICD.
+- **NVIDIA GTX 900/10 series** (Maxwell, Pascal, Titan V) cannot run the open
+  kernel module that Venus needs. They use the native NVIDIA driver from
+  [Shiro836/waydroid-nvidia](https://github.com/Shiro836/waydroid-nvidia)
+  instead: driver 550 to 615, `nvidia-drm.modeset=1`, a Wayland session, an
+  Android 13 device and a driver image downloaded from the device's Graphics
+  settings (192 MB). Video is decoded on the CPU. Automatic selects such a
+  GPU only once the image is installed; until then it uses software
+  rendering. See [packaging/NVIDIA.md](../packaging/NVIDIA.md).
 - ARM translation and game support depend on the image, translator and graphics
   backend. Broad gameplay, mixed-DPI and endurance testing remain incomplete.
   FPS mouse capture depends on compositor support.

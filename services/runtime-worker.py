@@ -1278,7 +1278,15 @@ def mount_android_overlay(lower, upper, work, target, mount):
 
 def desktop_gpu(instance, desktop):
     node = gpu.resolve(instance)
-    if gpu.is_nvidia(node):
+    if gpu.is_nvidia_native(node):
+        # The in-guest driver hands its buffers straight to a Wayland compositor.
+        require(desktop and not desktop[0].startswith(desktop_module.X11_TOKEN_PREFIX),
+                'The native NVIDIA driver for this GPU requires a Wayland desktop session; '
+                'select Software rendering on X11')
+        require(gpu.nvidia_native.installed(),
+                'The NVIDIA driver image is not downloaded. Download it in the device GPU settings, '
+                'or select Software rendering')
+    elif gpu.is_nvidia(node):
         # Venus renders independently of the host Wayland or native X11 presenter.
         require(desktop, 'NVIDIA Venus experimental requires a Wayland or X11 desktop')
         gpu.nvidia.trusted_payload()
@@ -1650,7 +1658,10 @@ def boot(instance, identifier, generation, state, stopping, done, desktop=None, 
         camera_nodes = camera_module.selected_nodes(camera_module.read_policy(instance / camera_module.POLICY),
                                                     camera_module.discover())
         state['cameras'] = camera_nodes
-        nvidia_rendering = gpu.is_nvidia(gpu_node)
+        # Two NVIDIA backends: Venus (host renderer process) for GPUs with the
+        # open kernel module, the in-guest native driver for older ones.
+        nvidia_native = gpu.is_nvidia_native(gpu_node)
+        nvidia_rendering = gpu.is_nvidia(gpu_node) and not nvidia_native
         state['gpu_node'] = gpu_node
         backend = native_x11.resolve_backend(native_x11.selection(instance),
             bool(desktop and desktop[0].startswith(desktop_module.X11_TOKEN_PREFIX)))
@@ -1817,16 +1828,26 @@ def boot(instance, identifier, generation, state, stopping, done, desktop=None, 
         system_patches = f'{arm_layer}:{patches}' if arm_layer else str(patches)
         for index, name in enumerate((identifier,), 2):
             work = loc(name)
+            # The native NVIDIA driver is a whole vendor image. It replaces
+            # this device's own for the boot and keeps a separate writable
+            # layer: an upper directory must not outlive its lower one.
+            vendor_image = gpu.nvidia_native.installed() if nvidia_native else instance / 'prepared/vendor.img'
+            require(vendor_image, 'The NVIDIA driver image is not downloaded')
+            vendor_upper, vendor_work = (('vendor-upper-nvidia-native', 'vendor-work-nvidia-native')
+                                         if nvidia_native else ('vendor-upper', 'vendor-work'))
             for sub in ('rootfs', 'system-lower', 'vendor-lower', 'system-upper', 'system-work',
-                        'vendor-upper', 'vendor-work', 'data', 'binder', 'xdg'):
+                        vendor_upper, vendor_work, 'data', 'binder', 'xdg'):
                 (work / sub).mkdir(parents=True, exist_ok=True)
-            for sub in ('system-upper', 'vendor-upper'):
+            for sub in ('system-upper', vendor_upper):
                 prepare_overlay_upper(work / sub)
             fs = work / 'rootfs'
             mount(*image_format.mount_options(instance / 'prepared/system.img'), instance / 'prepared/system.img', work / 'system-lower')
-            mount(*image_format.mount_options(instance / 'prepared/vendor.img'), instance / 'prepared/vendor.img', work / 'vendor-lower')
+            mount(*image_format.mount_options(vendor_image), vendor_image, work / 'vendor-lower')
+            if nvidia_native:
+                gpu.nvidia_native.check_system(work / 'system-lower')
+                gpu.nvidia_native.check_vendor(work / 'vendor-lower')
             mount_android_overlay(f'{system_patches}:{work}/system-lower', work / 'system-upper', work / 'system-work', fs, mount)
-            mount_android_overlay(f'{patches}/vendor:{work}/vendor-lower', work / 'vendor-upper', work / 'vendor-work', fs / 'vendor', mount)
+            mount_android_overlay(f'{patches}/vendor:{work}/vendor-lower', work / vendor_upper, work / vendor_work, fs / 'vendor', mount)
             if 'presentation_mode' not in compatibility and not custom_stock_hwc:
                 single_display = b'vendor.waydroid.display@' not in (fs / 'system/bin/surfaceflinger').read_bytes()
                 state['presentation_mode'] = 'android-display' if single_display else 'app-windows'
@@ -1873,6 +1894,14 @@ def boot(instance, identifier, generation, state, stopping, done, desktop=None, 
                 state['nvidia_composer'] = ('image-native' if compatibility.get('sdk', 0) > 33
                                             else 'pinned-android13')
                 state['nvidia_renderer'] = {'pid': venus.process.pid, 'version': gpu.nvidia.UPSTREAM_VERSION}
+            if nvidia_native:
+                for source, relative in gpu.nvidia_native.no_decode_files(work / 'vendor-lower', work / 'nvidia-native'):
+                    target = fs / 'vendor' / relative
+                    require(target.is_file() and not target.is_symlink(), 'Invalid NVIDIA driver image mount target')
+                    mount('--bind', source, target)
+                    run('mount', '-o', 'remount,bind,ro', target)
+                state['graphics_backend'] = 'nvidia-native'
+                state['nvidia_driver'] = {'version': gpu.nvidia_native.UPSTREAM_VERSION, 'video_decode': 'software'}
             if software_compatibility:
                 # WayDroidATV vendor init reads this file after boot and can
                 # override waydroid.prop. Keep both sources in sync when
@@ -2143,6 +2172,11 @@ def boot(instance, identifier, generation, state, stopping, done, desktop=None, 
                 # re-enable device interpretation for this private directory
                 # or Mesa falls back to llvmpipe even though the node exists.
                 config.append(f'lxc.mount.entry = {gpu_dri} dev/dri none bind,ro,dev,create=dir 0 0')
+            if nvidia_native:
+                # The in-guest driver talks to the kernel module directly.
+                for source in gpu.nvidia_native.device_nodes():
+                    private = private_device_node(source, work / 'devices')
+                    config.append(f'lxc.mount.entry = {private} dev/{source.name} none bind,dev,create=file 0 0')
             for device in ('binder', 'vndbinder', 'hwbinder'):
                 config.append(f'lxc.mount.entry = {work}/binder/{device} dev/{device} none bind,create=file 0 0')
             # WayDroid-ATV and newer gralloc implementations allocate video
