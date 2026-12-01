@@ -92,7 +92,8 @@ The **Android images** tab lists the images you can create devices from.
   without Google apps. They are not published by Waydroid. AnvilDroid reads
   the list of builds it was tested with from its GitHub repository when you
   check for images, and verifies each download against the checksum in that
-  list. An image marked **Update required** needs a newer AnvilDroid; update
+  list. The link button on a row shows its system and vendor download links; click one to copy it.
+  An image marked **Update required** needs a newer AnvilDroid; update
   the app in **About** first.
 - **Import custom image…:** use your own `system.img` and `vendor.img` from a
   folder, a ZIP file or a URL. When a release publishes the two separately,

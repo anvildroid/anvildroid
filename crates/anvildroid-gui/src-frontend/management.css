@@ -84,6 +84,11 @@
 .image-library-import > summary, .image-library-official > summary { cursor: pointer; color: var(--accent-text); font-weight: 600; padding: 6px 0; }
 #available-runtime-images td details { margin-top: 8px; }
 #available-runtime-images .image-not-cached td:not(:last-child) { opacity: .68; }
+/* Download links of an image: each entry shows the whole address. */
+.image-links-menu { max-width: min(560px, calc(100vw - 8px)); }
+.image-links-menu .ctx-item { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; width: 100%; text-align: left; }
+.image-links-menu .ctx-item strong { font-size: var(--font-sm); color: var(--text-secondary); }
+.image-links-menu .ctx-item span { font-size: var(--font-sm); overflow-wrap: anywhere; user-select: text; }
 .image-library-import[hidden] { display: none; }
 .image-library-import { margin: 0 0 12px; padding: 0 0 12px; border-top: 0; border-bottom: 1px solid var(--mg-border); }
 #custom-image-controls { display: grid; gap: 8px; }

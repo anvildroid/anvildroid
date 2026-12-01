@@ -2513,7 +2513,7 @@ function renderImageCatalog(state) {
   if (state.status === 'Failed') message = `<p class="runtime-feedback error">Image source check failed: ${escapeHtml(state.error || 'Unknown error')}. Retry after 30 seconds.</p>`;
   if (state.report) {
     const report = state.report;
-    message += `<p class="hint">${state.status === 'Ready' ? 'Checked' : 'Previous result (not current)'}: ${escapeHtml(new Date(report.checked_at * 1000).toLocaleString())} · ${escapeHtml(report.architecture)}</p>`;
+    message += `<p class="hint">${state.status === 'Ready' ? 'Checked' : state.status === 'Failed' ? 'Previous result (not current)' : 'Last checked'}: ${escapeHtml(new Date(report.checked_at * 1000).toLocaleString())} · ${escapeHtml(report.architecture)}</p>`;
     message += `<p class="hint">${report.variants.length} official image pair(s) and ${(report.community || []).length} community image(s) found. Download actions are available in Available images above.</p>`;
     if (report.community_error) message += `<p class="runtime-feedback warning">Community image list not loaded: ${escapeHtml(report.community_error)}. Check again later.</p>`;
   }
@@ -2637,9 +2637,52 @@ function imageActionButton(action, attribute, icon, disabled, primary = false) {
     reinstall: '<path d="M3 11a9 9 0 1 1 2.6 7M3 4v7h7"/>',
     rename: '<path d="m16 3 5 5-12 12-6 1 1-6zM14 5l5 5"/>',
     download: '<path d="M12 3v12m-5-5 5 5 5-5M3 16v5h18v-5"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
     delete: '<path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v6m4-6v6"/>',
   };
   return `<button type="button" class="btn runtime-action-icon${primary ? ' btn-primary' : ''}${icon === 'delete' ? ' btn-danger' : ''}" ${attribute} title="${escapeHtml(action)}" aria-label="${escapeHtml(action)}" ${disabled ? 'disabled' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[icon]}</svg></button>`;
+}
+// Where an image comes from, for anyone who wants to fetch or verify it by hand.
+function imageSourceLinks(key) {
+  const report = imageCatalogState?.report;
+  const source = (report?.community || []).find(item => item.id === key) || (report?.variants || []).find(item => item.flavor === key);
+  const links = source ? [source.system?.url, source.vendor?.url].filter(url => typeof url === 'string' && url.startsWith('https://')) : [];
+  return links.length === 2 ? links : null;
+}
+const imageLinksButton = (key, label) => imageSourceLinks(key) ? imageActionButton('Download links · ' + label, `data-image-links="${escapeHtml(key)}" aria-haspopup="menu"`, 'link', false) : '';
+// System and vendor are separate downloads: the menu shows both links in full
+// and copies the one that is clicked.
+function showImageLinksMenu(button) {
+  const links = imageSourceLinks(button.dataset.imageLinks);
+  removeContextMenu();
+  if (!links) return;
+  const menu = document.createElement('div');
+  menu.className = 'context-menu image-links-menu';
+  menu.setAttribute('role', 'menu');
+  links.forEach((url, index) => {
+    const kind = index ? 'Vendor' : 'System';
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'ctx-item';
+    item.setAttribute('role', 'menuitem');
+    item.title = `Copy ${kind.toLowerCase()} image link`;
+    const name = document.createElement('strong'), address = document.createElement('span');
+    name.textContent = `${kind} image · click to copy`;
+    address.textContent = url;
+    item.append(name, address);
+    item.addEventListener('click', async () => {
+      removeContextMenu();
+      try { await copyTextToClipboard(url); showAppToast(`Copied the ${kind.toLowerCase()} image download link.`, 'success'); }
+      catch (error) { showAppToast(`Cannot copy the download link: ${error}`, 'error'); }
+    });
+    menu.appendChild(item);
+  });
+  document.body.appendChild(menu);
+  activeMenu = menu;
+  const anchor = button.getBoundingClientRect(), rect = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, Math.min(anchor.right - rect.width, window.innerWidth - rect.width - 4))}px`;
+  menu.style.top = `${anchor.bottom + 4 + rect.height > window.innerHeight ? Math.max(4, anchor.top - rect.height - 4) : anchor.bottom + 4}px`;
+  menu.querySelector('button')?.focus();
 }
 function renderAvailableImages() {
   const images = imageDownloadState?.available_images || [];
@@ -2659,14 +2702,14 @@ function renderAvailableImages() {
   panel.innerHTML = `<div class="runtime-table-scroll"><table class="runtime-table image-catalog-table"><thead><tr><th>Image</th><th>Source</th><th>Size</th><th>Actions</th></tr></thead><tbody>${images.concat(officialRows, communityRows).map(item => {
     if (item.community) {
       const entry = item.community;
-      return `<tr class="image-not-cached"><td><strong>${escapeHtml(entry.name)}</strong><br><span class="hint">${entry.compatible ? 'Community build, not from Waydroid. Tested with AnvilDroid.' : `Needs AnvilDroid ${escapeHtml(entry.min_version)} or newer. Update the app in About.`}</span></td><td>${escapeHtml(entry.publisher)}<br><span class="hint">${entry.compatible ? 'Not downloaded' : 'Update required'}</span></td><td>${(entry.download_bytes / 1024**3).toFixed(2)} GiB</td><td>${imageActionButton('Download ' + entry.name, `data-download-flavor="${escapeHtml(entry.id)}"`, 'download', busy || imageDownloadBusy || imageDownloadActive() || !entry.compatible, true)}</td></tr>`;
+      return `<tr class="image-not-cached"><td><strong>${escapeHtml(entry.name)}</strong><br><span class="hint">${entry.compatible ? 'Community build, not from Waydroid. Tested with AnvilDroid.' : `Needs AnvilDroid ${escapeHtml(entry.min_version)} or newer. Update the app in About.`}</span></td><td>${escapeHtml(entry.publisher)}<br><span class="hint">${entry.compatible ? 'Not downloaded' : 'Update required'}</span></td><td>${(entry.download_bytes / 1024**3).toFixed(2)} GiB</td><td><div class="runtime-actions">${imageActionButton('Download ' + entry.name, `data-download-flavor="${escapeHtml(entry.id)}"`, 'download', busy || imageDownloadBusy || imageDownloadActive() || !entry.compatible, true)}${imageLinksButton(entry.id, entry.name)}</div></td></tr>`;
     }
     if (item.official) {
       const variant = item.official;
-      return `<tr class="image-not-cached"><td><strong>Waydroid ${escapeHtml(variant.flavor)}</strong><br><span class="hint">${escapeHtml(variant.system.version)} · ${escapeHtml(imageCatalogState.report.architecture)}</span></td><td>Official<br><span class="hint">Not downloaded</span></td><td>${(variant.download_bytes / 1024**3).toFixed(2)} GiB</td><td>${imageActionButton('Download Waydroid ' + variant.flavor, `data-download-flavor="${escapeHtml(variant.flavor)}"`, 'download', busy || imageDownloadBusy || imageDownloadActive() || !variant.matching_versions, true)}</td></tr>`;
+      return `<tr class="image-not-cached"><td><strong>Waydroid ${escapeHtml(variant.flavor)}</strong><br><span class="hint">${escapeHtml(variant.system.version)} · ${escapeHtml(imageCatalogState.report.architecture)}</span></td><td>Official<br><span class="hint">Not downloaded</span></td><td>${(variant.download_bytes / 1024**3).toFixed(2)} GiB</td><td><div class="runtime-actions">${imageActionButton('Download Waydroid ' + variant.flavor, `data-download-flavor="${escapeHtml(variant.flavor)}"`, 'download', busy || imageDownloadBusy || imageDownloadActive() || !variant.matching_versions, true)}${imageLinksButton(variant.flavor, 'Waydroid ' + variant.flavor)}</div></td></tr>`;
     }
     const label = item.flavor === 'CUSTOM' ? (item.custom_name || 'Custom image ' + item.library_id.slice(0, 8)) : 'Waydroid ' + item.flavor;
-    return `<tr><td><strong>${escapeHtml(label)}</strong><details><summary>Image details</summary>${['system', 'vendor'].map(kind => `<p class="hint">${kind}: ${escapeHtml(item.images[kind].filename)}<br>SHA-256: <code>${escapeHtml(item.images[kind].sha256)}</code></p>`).join('')}</details></td><td>${item.flavor !== 'CUSTOM' ? 'Official' : communityOf(item) ? escapeHtml(communityOf(item).publisher) : 'Imported'}</td><td>${(item.image_bytes / 1024**3).toFixed(2)} GiB</td><td><div class="runtime-actions">${imageActionButton('Create device · ' + label, `data-image-use="${escapeHtml(item.library_id)}"`, 'create', busy, true)}${imageActionButton(canReinstall ? 'Reinstall ' + target.name + ' · ' + label : 'Select a stopped device to reinstall', `data-image-reinstall="${escapeHtml(item.library_id)}"`, 'reinstall', busy || !canReinstall)}${item.flavor === 'CUSTOM' ? imageActionButton('Rename · ' + label, `data-image-rename="${escapeHtml(item.library_id)}"`, 'rename', busy) : ''}${imageActionButton('Delete · ' + label, `data-image-delete="${escapeHtml(item.library_id)}"`, 'delete', busy || imageDownloadBusy || imageDownloadActive())}</div></td></tr>`;
+    return `<tr><td><strong>${escapeHtml(label)}</strong><details><summary>Image details</summary>${['system', 'vendor'].map(kind => `<p class="hint">${kind}: ${escapeHtml(item.images[kind].filename)}<br>SHA-256: <code>${escapeHtml(item.images[kind].sha256)}</code></p>`).join('')}</details></td><td>${item.flavor !== 'CUSTOM' ? 'Official' : communityOf(item) ? escapeHtml(communityOf(item).publisher) : 'Imported'}</td><td>${(item.image_bytes / 1024**3).toFixed(2)} GiB</td><td><div class="runtime-actions">${imageActionButton('Create device · ' + label, `data-image-use="${escapeHtml(item.library_id)}"`, 'create', busy, true)}${imageActionButton(canReinstall ? 'Reinstall ' + target.name + ' · ' + label : 'Select a stopped device to reinstall', `data-image-reinstall="${escapeHtml(item.library_id)}"`, 'reinstall', busy || !canReinstall)}${item.flavor === 'CUSTOM' ? imageActionButton('Rename · ' + label, `data-image-rename="${escapeHtml(item.library_id)}"`, 'rename', busy) : ''}${imageLinksButton(communityOf(item)?.id || (official.some(variant => variant.flavor === item.flavor && item.images?.system?.sha256 === variant.system.sha256 && item.images?.vendor?.sha256 === variant.vendor.sha256) ? item.flavor : ''), label)}${imageActionButton('Delete · ' + label, `data-image-delete="${escapeHtml(item.library_id)}"`, 'delete', busy || imageDownloadBusy || imageDownloadActive())}</div></td></tr>`;
   }).join('')}</tbody></table></div>`;
 }
 // Deleting an image only frees its downloaded archives; devices set up from
@@ -2692,6 +2735,9 @@ async function deleteCachedImage(libraryId) {
 document.getElementById('available-runtime-images').addEventListener('click', async event => {
   const download = event.target.closest('[data-download-flavor]');
   if (download && !download.disabled) { startImageDownload(download.dataset.downloadFlavor); return; }
+  const links = event.target.closest('[data-image-links]');
+  // Opened after this click has finished, or the click that closes menus would close it again.
+  if (links) { setTimeout(() => showImageLinksMenu(links)); return; }
   const button = event.target.closest('[data-image-use], [data-image-reinstall]');
   const rename = event.target.closest('[data-image-rename]');
   const remove = event.target.closest('[data-image-delete]');
@@ -3062,7 +3108,18 @@ document.getElementById('image-download-connections').addEventListener('change',
   try { localStorage.setItem(IMAGE_CONNECTIONS_KEY, event.target.value); } catch (_) { /* ignore */ }
 });
 async function startImageDownload(flavor) {
-  if (runtimeBatchBusy || imageDownloadBusy || imageDownloadActive() || imageCatalogState?.status !== 'Ready') return;
+  if (runtimeBatchBusy || imageDownloadBusy || imageDownloadActive()) return;
+  // A list saved by an earlier check is shown at once; downloading from it
+  // first checks the sources again, since an image may have been replaced.
+  if (imageCatalogState?.status !== 'Ready' && imageCatalogState?.report) {
+    await checkOfficialImages(true);
+    for (let wait = 0; wait < 40 && imageCatalogState?.status === 'Checking'; wait++) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      await checkOfficialImages(false);
+    }
+    if (imageCatalogState?.status !== 'Ready') { showAppToast('Cannot check the image sources. Check your connection, then try the download again.', 'error'); return; }
+  }
+  if (imageCatalogState?.status !== 'Ready') return;
   const pinned = (imageCatalogState.report.community || []).find(item => item.id === flavor);
   const variant = pinned || imageCatalogState.report.variants.find(item => item.flavor === flavor);
   if (pinned ? !pinned.compatible : !variant?.matching_versions) return;

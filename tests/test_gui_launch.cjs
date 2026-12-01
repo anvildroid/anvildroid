@@ -1910,6 +1910,33 @@ test('image library shows full identities and distinguishes an exact cached offi
  assert.match(html,/Not downloaded/);
 });
 
+test('image rows offer one download-links button, only for sources that have both links',()=>{
+ const {context,element}=gui(async()=>undefined,undefined,'?view=settings');
+ const files=(name,ok=true)=>`system:{version:'20.0',sha256:'s${name}',url:'https://example.test/${name}-system.zip'},vendor:{version:'20.0',sha256:'v${name}',url:'${ok?'https':'http'}://example.test/${name}-vendor.zip'}`;
+ vm.runInContext(`imageDownloadState={status:'Idle',available_images:[{library_id:'lib-one',flavor:'CUSTOM',custom_name:'Kept <one>',image_bytes:5,images:{system:{filename:'s.zip',sha256:'satv'},vendor:{filename:'v.zip',sha256:'vatv'}}},{library_id:'lib-two',flavor:'CUSTOM',custom_name:'Mine',image_bytes:5,images:{system:{filename:'s.zip',sha256:'x'},vendor:{filename:'v.zip',sha256:'y'}}}]};renderImageCatalog({status:'Idle',error:null,report:{checked_at:1,architecture:'x86_64',variants:[{flavor:'GAPPS',download_bytes:5,matching_versions:true,${files('gapps')}},{flavor:'VANILLA',download_bytes:5,matching_versions:true,${files('vanilla',false)}}],community:[{id:'atv',name:'A17',publisher:'P',min_version:'9.9',compatible:false,download_bytes:5,${files('atv')}}]}})`,context);
+ const html=element('available-runtime-images').innerHTML;
+ assert.match(html,/data-image-links="GAPPS" aria-haspopup="menu" title="Download links · Waydroid GAPPS"/);
+ assert.match(html,/data-image-links="atv" aria-haspopup="menu" title="Download links · Kept &lt;one&gt;"/);  // downloaded community image
+ assert.doesNotMatch(html,/data-image-links="VANILLA"/);  // not an HTTPS pair
+ assert.equal((html.match(/data-image-links=/g)||[]).length,2);  // an imported image has no source
+ assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext("imageSourceLinks('atv')",context))),['https://example.test/atv-system.zip','https://example.test/atv-vendor.zip']);
+ assert.equal(vm.runInContext("imageSourceLinks('missing')",context),null);
+});
+
+test('a saved image list is shown at once and re-checked before a download starts',async()=>{
+ const calls=[];
+ const report="{checked_at:1,architecture:'x86_64',community:[],variants:[{flavor:'GAPPS',download_bytes:5,matching_versions:true,system:{version:'20.0',sha256:'new'},vendor:{version:'20.0',sha256:'ven'}}]}";
+ const {context,element}=gui(async(command,args)=>{if(command!=='runtime_controller')return;calls.push(args.request);
+  if(args.request.op==='image_catalog')return vm.runInContext(`({status:'Ready',error:null,report:${report}})`,context);
+  return {status:'Downloading',flavor:'GAPPS',download_bytes:5,received_bytes:1,phase:'Downloading system archive',cache_path:'/cache',free_bytes:1,available_images:[]};},undefined,'?view=settings');
+ vm.runInContext(`imageDownloadState={status:'Idle',available_images:[]};renderImageCatalog({status:'Idle',error:null,report:${report.replace("'new'","'old'")}})`,context);
+ assert.match(element('available-runtime-images').innerHTML,/data-download-flavor="GAPPS" title/);
+ assert.ok(element('settings-images').innerHTML.includes('Last checked'));
+ calls.length=0;
+ await vm.runInContext("startImageDownload('GAPPS')",context);
+ assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(r=>['image_catalog','image_download'].includes(r.op)))),[{op:'image_catalog',refresh:true},{op:'image_download',flavor:'GAPPS',system_sha256:'new',vendor_sha256:'ven',connections:8}]);
+});
+
 test('community images come with the image check, download by id, and ask for an update when too new',async()=>{
  const calls=[];
  const {context,element}=gui(async(command,args)=>{if(command==='runtime_controller'){calls.push(args.request);return {status:'Downloading',flavor:'CUSTOM',community:true,custom_name:'LineageOS 24.0 (WayDroid-ATV)',download_bytes:10,received_bytes:1,phase:'Downloading system archive',cache_path:'/cache',free_bytes:1,available_images:[]};}},undefined,'?view=settings');

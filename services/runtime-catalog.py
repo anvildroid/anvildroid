@@ -2,8 +2,11 @@
 Never downloads or activates Android images."""
 import copy
 import json
+import os
 import platform
 import re
+import stat
+import tempfile
 import threading
 import time
 import urllib.request
@@ -132,11 +135,55 @@ def discover():
                          for flavor in ('VANILLA', 'GAPPS')]}
 
 
+def saved_report(path):
+    """The stored report, or None when there is none or it cannot be trusted.
+    Compatibility is decided again: the app may have been updated since."""
+    if path is None: return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd) as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077
+                    or info.st_nlink != 1 or info.st_size > MAX_METADATA):
+                return None
+            report = json.load(stream)
+        if (not isinstance(report, dict) or type(report.get('checked_at')) is not int
+                or not isinstance(report.get('variants'), list) or not isinstance(report.get('community'), list)
+                or not all(isinstance(item, dict) and isinstance(item.get(key), str)
+                           and all(isinstance(item.get(kind), dict) for kind in ('system', 'vendor'))
+                           for key, items in (('flavor', report['variants']), ('id', report['community']))
+                           for item in items)):
+            return None
+        for item in report['community']:
+            item['compatible'] = version_key(item.get('min_version')) <= version_key(VERSION)
+        report['version'] = VERSION
+        return report
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def save_report(path, report):
+    if path is None: return
+    fd, temporary = tempfile.mkstemp(prefix='.image-catalog-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            json.dump(report, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        try: os.unlink(temporary)
+        except FileNotFoundError: pass
+
+
 class Catalog:
     """One bounded background check; status requests do not access the network."""
-    def __init__(self):
+    def __init__(self, path=None):
         self.lock = threading.Lock()
-        self.state = {'status': 'Idle', 'report': None, 'error': None}
+        self.path = path
+        # The last successful check is kept on disk and shown as a previous
+        # result (status Idle); a download still needs a current check.
+        self.state = {'status': 'Idle', 'report': saved_report(path), 'error': None}
         self.last_attempt = None
 
     def request(self, refresh):
@@ -161,6 +208,8 @@ class Catalog:
             # Preserve the last successful report, explicitly marked stale by status.
             if report is not None:
                 self.state['report'] = report
+                try: save_report(self.path, report)
+                except OSError: pass  # only the next start loses the list
             self.state.update(status='Failed' if error else 'Ready', error=error)
 
     def selection(self, flavor, system_sha256, vendor_sha256):
