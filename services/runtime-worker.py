@@ -1913,7 +1913,7 @@ def boot(instance, identifier, generation, state, stopping, done, desktop=None, 
             props = gpu.properties((instance / 'support/waydroid.prop').read_text().splitlines(), gpu_node, software_backend)
             props = gpu.surfaceflinger_properties(props)
             if arm_props is not None:
-                arm_keys = set(arm.PROPERTIES) | {'ro.enable.native.bridge.exec', 'ro.vendor.enable.native.bridge.exec', 'ro.vendor.enable.native.bridge.exec64'}
+                arm_keys = arm.BOOT_KEYS
                 props = [p for p in props if p.split('=', 1)[0] not in arm_keys]
                 props += [key + '=' + value for key, value in arm_props.items()]
             props = [p for p in props if not p.startswith('ro.adb.secure=')] + ['ro.adb.secure=1']

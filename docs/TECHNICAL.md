@@ -196,6 +196,11 @@ creates the release. `workflow_dispatch` validates packages without publishing.
   settings (192 MB). Video is decoded on the CPU. Automatic selects such a
   GPU only once the image is installed; until then it uses software
   rendering. See [packaging/NVIDIA.md](../packaging/NVIDIA.md).
+- Teto (experimental) translates 64-bit ARM code only, so apps that ship only
+  32-bit ARM libraries cannot be installed with it. The catalog package is for
+  Android 13 devices; it adds a shim that hooks ART's `RegisterNatives` and a
+  patched guest linker, checked on the official LineageOS 20 GAPPS image.
+  System Waydroid keeps its own translator.
 - ARM translation and game support depend on the image, translator and graphics
   backend. Broad gameplay, mixed-DPI and endurance testing remain incomplete.
   FPS mouse capture depends on compositor support.
@@ -391,13 +396,15 @@ custom images, desktops and games is still being developed.
 
 ## ARM translation licensing
 
-AnvilDroid's MIT license covers its own source code. The translators are
-proprietary Google/Intel prebuilts obtained from community mirrors:
+AnvilDroid's MIT license covers its own source code. Two translators are
+proprietary Google/Intel prebuilts obtained from community mirrors; Teto is
+open source:
 
 | Component | Source / origin | License information in the pinned archives |
 | --- | --- | --- |
 | Google's `libndk_translation` | [supremegamers NDK prebuilts](https://github.com/supremegamers/vendor_google_proprietary_ndk_translation-prebuilt); ChromeOS Zork/Guybrush | All three checked revisions include [ARM_TO_AMD_DBT_LICENSE.txt](../packaging/arm/ARM_TO_AMD_DBT_LICENSE.txt), a limited grant concerning ARM ISA copyrights. |
 | Intel's `libhoudini` | [supremegamers Houdini prebuilts](https://github.com/supremegamers/vendor_intel_proprietary_houdini); ChromeOS, Microsoft WSA and Google Play Games for PC | No standalone license notice or redistribution grant was found in the seven checked revisions; their `Android.mk` files mark the modules proprietary. |
+| Teto | [YuryenUcahh/teto-waydroid-a13](https://github.com/YuryenUcahh/teto-waydroid-a13) v1.0.0: [Teto](https://github.com/denialwm/teto) binaries (based on AOSP Berberis) adapted to Android 13 | Apache License 2.0; the archive includes `LICENSE.teto` and `NOTICE`. |
 
 The NDK notice names `system/lib/libndk_translation.so` and
 `system/lib64/libndk_translation.so`. It covers only ARM's copyright in the

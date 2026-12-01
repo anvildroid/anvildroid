@@ -113,7 +113,7 @@ default device, rename, reinstall or delete it (stop it before deleting).
 | Camera | Pass one or more of this computer's cameras to Android. |
 | Device identity | Spoof the Android device model (Pixel, Galaxy, ROG Phone…). Some apps behave differently per model. |
 | Google Play | Help with Play Protect registration on GAPPS images. |
-| ARM translation | Install libndk_translation or libhoudini to run ARM-only apps. |
+| ARM translation | Install libndk_translation, libhoudini or Teto to run ARM-only apps. Teto is open source, for Android 13 devices, and runs 64-bit ARM apps only. |
 | Storage (Advanced) | Where the device's data lives, moving it to another disk, and **Shared folders** from your home that appear under `/sdcard/AnvilDroid`. |
 | Managed copy (Advanced) | Import System Waydroid's apps and data into a separate device. |
 | Diagnostics (Advanced) | Session details and **Export report** (a JSON file for bug reports). |

@@ -139,7 +139,7 @@ devices, images, device settings, game controls, ADB, themes and updates.
 - Game controls: mouse-to-touch, key mapping, FPS mouse capture, macros and
   per-app control schemes (press **F2** in a game window)
 - Official and custom images (folder, ZIP or URL; ext4, EROFS, SquashFS)
-- ARM translation (libndk_translation, libhoudini), device identity profiles,
+- ARM translation (libndk_translation, libhoudini, Teto), device identity profiles,
   Google Play registration help
 - ADB for Android Studio, diagnostics export
 - Device tools for a running device: Android log viewer, screenshots, HTTP
@@ -174,6 +174,8 @@ the [Android Open Source Project](https://source.android.com/) and
 [LineageOS](https://github.com/LineageOS),
 [quinovax/waydroid-nvidia](https://github.com/quinovax/waydroid-nvidia),
 [Shiro836/waydroid-nvidia](https://github.com/Shiro836/waydroid-nvidia),
+[Teto](https://github.com/denialwm/teto) and its
+[Android 13 port](https://github.com/YuryenUcahh/teto-waydroid-a13),
 [Mesa](https://gitlab.freedesktop.org/mesa/mesa),
 [virglrenderer](https://gitlab.freedesktop.org/virgl/virglrenderer),
 [ANGLE](https://github.com/google/angle),
@@ -195,6 +197,7 @@ installed in `/usr/local/lib/anvildroid-controller/tools/NOTICE.txt`.
 AnvilDroid's source code is [MIT](LICENSE-MIT) licensed. Waydroid,
 Android/LineageOS images, Google services, ARM translation packages and
 installed apps remain under their own licenses. The ARM translators are
-proprietary prebuilts downloaded separately; read the
+downloaded separately; libndk_translation and libhoudini are proprietary
+prebuilts, Teto is Apache-2.0. Read the
 [ARM translation licensing notes](docs/TECHNICAL.md#arm-translation-licensing)
 before redistributing them.
