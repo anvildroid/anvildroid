@@ -165,6 +165,9 @@ def install_controller_files(source_root, destination=DESTINATION, arm_archive=N
     clone_overlay = (source_root / 'target/native/AnvilDroidUsers.apk').read_bytes()
     if clone_overlay[:4] != b'PK\x03\x04': raise RuntimeError('Build the app clone overlay first (scripts/build-native.sh)')
     assets['vendor/overlay/AnvilDroidUsers/AnvilDroidUsers.apk'] = clone_overlay
+    caption_overlay = (source_root / 'target/native/AnvilDroidWindowCaption.apk').read_bytes()
+    if caption_overlay[:4] != b'PK\x03\x04': raise RuntimeError('Build the window caption overlay first (scripts/build-native.sh)')
+    assets['vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk'] = caption_overlay
     scrcpy = (source_root / 'target/input-diagnostic/scrcpy-server-cancel.jar').read_bytes()
     # Bundled Waydroid LXC templates: managed runtimes work without a Waydroid package.
     templates = {path.name: path.read_bytes() for path in (source_root / 'native/lxc-templates').iterdir() if path.is_file()}

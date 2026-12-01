@@ -17,6 +17,7 @@ target/native/libanvildroid-runtime-window.so
 target/native/libanvildroid-path-guard.so
 target/native/overlay-key.p12
 target/native/AnvilDroidUsers.apk
+target/native/AnvilDroidWindowCaption.apk
 target/ime/AnvilDroidIme.apk
 target/shutdown/anvildroid-shutdown.jar
 target/input-diagnostic/scrcpy-server-cancel.jar

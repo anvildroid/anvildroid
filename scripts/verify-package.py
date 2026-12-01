@@ -110,6 +110,7 @@ def payload(root, installed=False):
                 'provision/overlay-key.p12', 'provision/system/etc/init/init.waydroid.rc',
                 'provision/vendor/overlay/AnvilDroidCaption/AnvilDroidCaption.apk',
                 'provision/vendor/overlay/AnvilDroidUsers/AnvilDroidUsers.apk',
+                'provision/vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk',
                 'scripts/install-runtime-apparmor.py', 'scripts/install-runtime-selinux.py',
                 'lxc-templates/config_base', 'lxc-templates/config_3',
                 'lxc-templates/config_4', 'lxc-templates/waydroid.seccomp')

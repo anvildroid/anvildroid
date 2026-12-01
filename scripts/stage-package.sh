@@ -62,6 +62,7 @@ install -m 0644 "$ROOT/target/native/overlay-key.p12" "$DEST/usr/local/lib/anvil
 install -D -m 0644 "$ROOT/target/native/init.waydroid.rc" "$DEST/usr/local/lib/anvildroid-controller/provision/system/etc/init/init.waydroid.rc"
 install -D -m 0644 "$ROOT/target/native/AnvilDroidCaption.apk" "$DEST/usr/local/lib/anvildroid-controller/provision/vendor/overlay/AnvilDroidCaption/AnvilDroidCaption.apk"
 install -D -m 0644 "$ROOT/target/native/AnvilDroidUsers.apk" "$DEST/usr/local/lib/anvildroid-controller/provision/vendor/overlay/AnvilDroidUsers/AnvilDroidUsers.apk"
+install -D -m 0644 "$ROOT/target/native/AnvilDroidWindowCaption.apk" "$DEST/usr/local/lib/anvildroid-controller/provision/vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk"
 install -m 0644 "$ROOT/target/native/framework-res.apk.sha256" "$DEST/usr/local/lib/anvildroid-controller/provision/framework-res.apk.sha256"
 install -m 0644 "$ROOT/packaging/systemd/anvildroid-controller.service" "$DEST/usr/lib/systemd/system/anvildroid-controller.service"
 install -m 0644 "$ROOT/packaging/systemd/anvildroid-controller.socket" "$DEST/usr/lib/systemd/system/anvildroid-controller.socket"

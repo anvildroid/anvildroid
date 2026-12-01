@@ -152,6 +152,7 @@ struct object {
   int buffer_transport, transport_reported, transport_seen;
   struct object *next, *parent, *surface, *xdg, *viewport, *region;
   int region_x, region_y, region_width, region_height, region_valid;
+  int region_seen; /* this HWC has published a usable input region before */
   int task_wake_sent; /* asked the task helper for a fresh snapshot once */
   int viewport_w, viewport_h; /* last wp_viewport destination sent (0: none) */
   int frame_origin_valid, frame_origin_x, frame_origin_y;
@@ -277,6 +278,7 @@ static struct task tasks[128];
 static int task_count;
 #include "media-layer.inc"
 #include "content-frame.inc"
+#include "task-hal-guard.inc"
 static int object_is(const struct object *, const char *);
 static void *task_worker(void *unused);
 static void *ime_worker(void *unused);
@@ -519,6 +521,16 @@ static void geometry(struct object *s) {
     else request_task_snapshot(s);
   }
   struct object *r = s->region ? s->region : &cached;
+  if (!r->valid && s->region_seen) {
+    /* A HWC that positions layers in display coordinates publishes an empty
+     * region for a frame in which it composed none of the window's layers,
+     * e.g. while a second activity opens. That is not the region-less HWC
+     * handled below: keep the last frame instead of re-anchoring the window
+     * at the surface origin, which would leave the content offset by the
+     * task position. */
+    cached.valid = 1;
+    r = &cached;
+  }
   if (!r->valid && !s->frame_origin_valid) {
     /* The NVIDIA Venus HWC never sets a surface input region, so the
      * region-derived frame is unavailable. Task positions are canvas
@@ -1158,6 +1170,7 @@ static struct proxy *bridge_marshal(
                             o->app_id ? o->app_id : "?", (void *)o->region,
                             o->region_valid);
       if (o->region_valid) {
+        o->region_seen=1;
         o->region_x=o->region->x;o->region_y=o->region->y;
         o->region_width=o->region->width;o->region_height=o->region->height;
       }

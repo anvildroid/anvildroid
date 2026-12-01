@@ -861,6 +861,42 @@ def presentation_action(instance, identifier, action, token):
             'Android presentation transition failed: ' + output[-1024:])
 
 
+OPEN_SIZE = (448, 704)  # the bridge's default for a first launch (queue_open_size)
+
+
+def launch_bounds(before, after, package, profile):
+    """Bounds for a task that this launch has just created, or None.
+
+    Android 17 opens a freeform task at about 72% of the display. The bridge
+    then shrinks it to the window size, so the app lays out and draws twice
+    before its window settles. Asking for that size while the app process is
+    still starting makes its first frame the final one. A wrong guess is
+    harmless: the bridge still applies its own size afterwards."""
+    pattern = re.compile(r'^\s*taskId=(\d+): ' + re.escape(package) +
+                         r'/\S* bounds=\[(\d+),(\d+)\]\[(\d+),(\d+)\]', re.M)
+    if pattern.search(before or ''):
+        return None  # already open: never resize a running app's window
+    created = pattern.findall(after or '')
+    if len(created) != 1:
+        return None
+    task, left, top, right, bottom = map(int, created[0])
+    width, height = OPEN_SIZE
+    try:
+        saved = json.loads(profile) if profile else None
+    except ValueError:
+        saved = None
+    if isinstance(saved, dict):
+        if saved.get('maximized') is True:
+            return None  # the bridge restores a maximized window itself
+        content = saved.get('normal_content')
+        if (isinstance(content, dict) and type(content.get('width')) is int and type(content.get('height')) is int
+                and 64 <= content['width'] <= 8192 and 64 <= content['height'] <= 8192):
+            width, height = content['width'], content['height']
+    if (right - left, bottom - top) == (width, height):
+        return None
+    return task, left, top, left + width, top + height
+
+
 def freeform_launch_arguments(task_listing, package):
     """Android 16 resets existing task bounds when windowingMode is repeated."""
     freeform = False
@@ -1037,13 +1073,28 @@ def app_action(instance, identifier, action, package, desktop=False, generation=
     if action == 'launch':
         exits_before = app_exit_snapshot(instance, identifier, package, user)
         window_args = []
+        tasks_before = None
         if desktop and not single_display:
             sdk = android('getprop', 'ro.build.version.sdk').strip()
             if sdk.isdecimal() and int(sdk) >= 36:
                 # Android 16 otherwise launches fullscreen tasks, whose bounds
                 # cannot be changed by the host-window resize bridge.
-                window_args = freeform_launch_arguments(android('cmd', 'activity', 'stack', 'list'), package)
+                listing = android('cmd', 'activity', 'stack', 'list')
+                window_args = freeform_launch_arguments(listing, package)
+                if int(sdk) >= 37 and user == 0:
+                    tasks_before = listing
         output = android('am', 'start', '--user', str(user), *window_args, '-n', components[0])
+        if tasks_before is not None:
+            # Best effort and bounded by the command timeout: a failure only
+            # leaves the sizing to the bridge, as before.
+            try:
+                try: profile = android('cat', '/data/waydroid_tmp/anvildroid/window-profiles/' + package)
+                except RuntimeError: profile = ''
+                bounds = launch_bounds(tasks_before, android('cmd', 'activity', 'stack', 'list'), package, profile)
+                if bounds:
+                    android('cmd', 'activity', 'task', 'resize', *map(str, bounds))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                pass
         # The task helper slows its snapshot when idle; ask for one now so the
         # new window gets its Android bounds without waiting for the next tick.
         try: android('sh', '-c', ': > /data/waydroid_tmp/anvildroid/wake')
@@ -1366,11 +1417,48 @@ def configure_desktop_power(instance, shell, enabled):
         marker.unlink()
 
 
+# Global settings Android 17 needs while its apps are shown in host windows.
+HOST_WINDOW_SETTINGS = {
+    # An activity change is animated on layers the HWC cannot place in an app
+    # window: the window shows a still picture until the animation ends.
+    'transition_animation_scale': '0',
+    'window_animation_scale': '0',
+    # An app that declares itself not resizable gets its bounds cut below a
+    # strip reserved for Android's own caption, which stays black in a host
+    # window. Android reads this one when it boots, so it takes effect from
+    # the start after it was first set.
+    'force_resizable_activities': '1',
+}
+
+
+def configure_window_transitions(instance, shell, desktop, sdk):
+    """Apply HOST_WINDOW_SETTINGS while Android 17 is shown in host windows
+    and put the user's values back afterwards."""
+    marker = instance / 'host-desktop-transitions'
+    if desktop and sdk >= 37:
+        if not marker.exists():
+            saved = {key: shell('settings', 'get', 'global', key).strip() for key in HOST_WINDOW_SETTINGS}
+            marker.write_text(json.dumps(saved))
+        for key, value in HOST_WINDOW_SETTINGS.items():
+            shell('settings', 'put', 'global', key, value)
+    elif marker.exists():
+        try: saved = json.loads(marker.read_text())
+        except ValueError: saved = {}
+        for key in HOST_WINDOW_SETTINGS:
+            value = saved.get(key) if isinstance(saved, dict) else None
+            if isinstance(value, str) and re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', value):
+                shell('settings', 'put', 'global', key, value)
+            else:
+                shell('settings', 'delete', 'global', key)
+        marker.unlink()
+
+
 def configure_host_desktop(instance, shell, desktop):
     """Keep Android 16's desktop organizer from competing with Waydroid HWC."""
     sdk = shell('getprop', 'ro.build.version.sdk').strip()
     if not sdk.isdecimal() or int(sdk) < 36:
         return
+    configure_window_transitions(instance, shell, desktop, int(sdk))
     name = 'com.android.shell:AnvilDroidHostDesktop'
     marker = instance / 'host-desktop-overlay'
     changed = False
@@ -1497,33 +1585,61 @@ def shutdown_environment(lxc, identifier):
 
 
 CLONE_OVERLAY = Path(__file__).parent / 'provision/vendor/overlay/AnvilDroidUsers/AnvilDroidUsers.apk'
+CAPTION_OVERLAY = Path(__file__).parent / 'provision/vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk'
 
 
-def install_clone_overlay(vendor, source=CLONE_OVERLAY):
-    """Place the static framework overlay that allows many clone profiles.
-
-    Stock Android allows one CLONE profile per user. The overlay is applied
-    on every boot (also for runtimes provisioned before it existed) into this
-    worker's vendor overlay upper layer, never into the shared images.
-    """
+def install_vendor_overlay(vendor, name, source):
+    """Copy one static overlay into this worker's vendor upper layer, never
+    into the shared images. Applied on every boot, so runtimes provisioned
+    before the overlay existed receive it too."""
     try:
         data = source.read_bytes()
     except OSError:
-        return False  # Older packages ship no overlay: clones stay unavailable.
+        return False  # Older packages do not ship it.
     if data[:4] != b'PK\x03\x04': return False
     directory = vendor / 'overlay'
-    for part in (directory, directory / 'AnvilDroidUsers'):
+    for part in (directory, directory / name):
         require(not part.is_symlink(), 'Invalid vendor overlay directory')
-        part.mkdir(mode=0o755, exist_ok=True)
-    target = directory / 'AnvilDroidUsers/AnvilDroidUsers.apk'
+        part.mkdir(exist_ok=True)
+        # The worker's umask would leave these readable by root only. Android
+        # then cannot list /vendor/overlay and ignores every overlay in it
+        # except those the zygote reads as root for the "android" package.
+        part.chmod(0o755)
+    target = directory / name / (name + '.apk')
     require(not target.is_symlink(), 'Invalid vendor overlay target')
     if not target.exists() or target.read_bytes() != data:
-        temporary = target.with_name('.AnvilDroidUsers.apk.tmp')
+        temporary = target.with_name('.' + name + '.apk.tmp')
         temporary.unlink(missing_ok=True)
         temporary.write_bytes(data)
         temporary.chmod(0o644)
         os.replace(temporary, target)
     return True
+
+
+def remove_vendor_overlay(vendor, name):
+    directory = vendor / 'overlay' / name
+    if directory.is_symlink() or not directory.is_dir(): return
+    for entry in (directory / (name + '.apk'), directory / ('.' + name + '.apk.tmp')):
+        if entry.is_file() and not entry.is_symlink(): entry.unlink()
+    try: directory.rmdir()
+    except OSError: pass
+
+
+def install_clone_overlay(vendor, source=CLONE_OVERLAY):
+    """Place the static framework overlay that allows many clone profiles.
+    Stock Android allows one CLONE profile per user."""
+    return install_vendor_overlay(vendor, 'AnvilDroidUsers', source)
+
+
+def install_caption_overlay(vendor, sdk, source=CAPTION_OVERLAY):
+    """Android 17 puts its own caption on every freeform task. In a host
+    window it is an empty strip below AnvilDroid's title bar, and dragging it
+    moves the task out of the window. Earlier releases have no such resource
+    and keep their own handling."""
+    if type(sdk) is int and sdk >= 37:
+        return install_vendor_overlay(vendor, 'AnvilDroidWindowCaption', source)
+    remove_vendor_overlay(vendor, 'AnvilDroidWindowCaption')
+    return False
 
 
 def stop_android(lxc, identifier, boot_completed):
@@ -2031,6 +2147,7 @@ def boot(instance, identifier, generation, state, stopping, done, desktop=None, 
             (fs / 'vendor/waydroid.prop').write_text('\n'.join(props) + '\n')
             if install_clone_overlay(fs / 'vendor') and state.get('presentation_mode') != 'android-display':
                 state['capabilities'].append('app_clones')
+            install_caption_overlay(fs / 'vendor', compatibility.get('sdk'))
             ensure_binder_filesystem()
             mount('-t', 'binder', 'binder', work / 'binder')
             prepare_binder_devices(work / 'binder')

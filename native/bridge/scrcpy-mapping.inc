@@ -73,6 +73,9 @@ static int absolute_pointer_update(struct object *o,int32_t x,int32_t y,int moti
   if(px>=tx+w)px=tx+w-1;
   if(py<ty)py=ty;
   if(py>=ty+h)py=ty+h-1;
+  /* The task's first row is Android's remaining caption: a press there drags
+   * the task across Android's display instead of reaching the app. */
+  if(media_client_windows&&h>1&&py<=ty)py=ty+1;
   o->absolute_x=px;o->absolute_y=py;o->absolute_valid=1;
   if(motion&&(!map_count||o->absolute_buttons))absolute_pointer_packet(o,o->absolute_buttons?2:7,0);
   return 1;

@@ -1,5 +1,6 @@
 """App clones: naming, request validation and Android parsing; never starts Android."""
 import importlib.util
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -116,6 +117,38 @@ class Overlay(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b'PK\x03\x04two')
             source.write_bytes(b'not an apk')
             self.assertFalse(worker.install_clone_overlay(vendor, source))
+
+    def test_overlay_directories_are_listable_by_android_whatever_the_umask(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'AnvilDroidUsers.apk'
+            source.write_bytes(b'PK\x03\x04one')
+            vendor = root / 'vendor'
+            vendor.mkdir()
+            previous = os.umask(0o077)
+            try:
+                self.assertTrue(worker.install_clone_overlay(vendor, source))
+            finally:
+                os.umask(previous)
+            for part in (vendor / 'overlay', vendor / 'overlay/AnvilDroidUsers'):
+                self.assertEqual(part.stat().st_mode & 0o777, 0o755)
+
+    def test_caption_overlay_is_installed_only_for_android_17_and_removed_otherwise(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'AnvilDroidWindowCaption.apk'
+            source.write_bytes(b'PK\x03\x04caption')
+            vendor = root / 'vendor'
+            vendor.mkdir()
+            target = vendor / 'overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk'
+            for sdk in (33, 36, None, '37'):
+                self.assertFalse(worker.install_caption_overlay(vendor, sdk, source))
+                self.assertFalse(target.exists())
+            self.assertTrue(worker.install_caption_overlay(vendor, 37, source))
+            self.assertEqual(target.read_bytes(), b'PK\x03\x04caption')
+            # The same device data started with an older image must lose it again.
+            self.assertFalse(worker.install_caption_overlay(vendor, 33, source))
+            self.assertFalse(target.parent.exists())
 
     def test_overlay_refuses_symlinked_directories(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1,0 +1,9 @@
+<!-- Android 17 draws its own caption on every freeform task. In host windows
+     AnvilDroid's title bar replaces it: left in place it shows as an empty
+     strip under that title bar, and dragging it moves the task inside
+     Android's display, out of the window that shows it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.anvildroid.windowcaption">
+    <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="33" />
+    <overlay android:targetPackage="com.android.systemui" android:isStatic="true" android:priority="998" />
+    <application android:hasCode="false" android:label="AnvilDroid host window caption" />
+</manifest>

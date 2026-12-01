@@ -52,5 +52,48 @@ int main(void){
    assert(strstr(captured,"TID:12#")==captured);
  }
  assert(reports==2&&constructed==601&&destroyed==601);
+ /* Android 17: the app's own window surface, on the display@1.3 method. */
+ static const char *client="VRI-com.example.game/com.example.game.Main#211";
+ static const char *status="VRI-StatusBar#173";
+ assert(media_layer_name(client,strlen(client),out,sizeof(out))==12);
+ assert(!strcmp(out,"TID:12#com.example.game/com.example.game.Main#211"));
+ assert(!media_layer_name(status,strlen(status),out,sizeof(out)));
+ assert(!media_layer_name("VRI-com.example.game/Main#",26,out,sizeof(out)));
+ assert(!media_layer_name("VRI-com.example.game/#1",23,out,sizeof(out)));
+ assert(!media_layer_name("VRI-",4,out,sizeof(out)));
+ assert(!media_layer_name("VRI-com.android.systemui/x#1",28,out,sizeof(out)));
+ media_layer_original_1_3=original;
+ assert(anvil_media_set_layer_name_1_3(result,(void*)123,7,&client)==result);
+ assert(!strcmp(captured,"TID:12#com.example.game/com.example.game.Main#211"));
+ assert(anvil_media_set_layer_name_1_3(result,(void*)123,7,&status)==result);
+ assert(!strcmp(captured,status));
+ /* The task layer below a window names its task, whatever the snapshot says:
+  * a second task of the same package, a stale snapshot, a popup without a
+  * package in its name. System layers above the caption stay untouched. */
+ static const char *task16="Task=16#287",*files="VRI-com.android.documentsui/com.android.documentsui.files.FilesActivity#404";
+ static const char *popup="VRI-PopupWindow:5ee1#410",*caption="Caption of Task=16#409",*wallpaper="Wallpaper BBQ wrapper#330";
+ task_count=1;tasks[0].id=18;strcpy(tasks[0].package,"com.android.documentsui");
+ assert(anvil_media_set_layer_name_1_3(result,(void*)123,7,&wallpaper)==result&&!strcmp(captured,wallpaper));
+ assert(media_layer_client(2,task16,strlen(task16),out,sizeof(out))==0);
+ assert(media_layer_client(3,files,strlen(files),out,sizeof(out))==16);
+ assert(!strcmp(out,"TID:16#com.android.documentsui/com.android.documentsui.files.FilesActivity#404"));
+ assert(media_layer_client(4,popup,strlen(popup),out,sizeof(out))==16);
+ assert(!strcmp(out,"TID:16#PopupWindow:5ee1#410"));
+ assert(media_layer_client(5,caption,strlen(caption),out,sizeof(out))==0);
+ assert(media_layer_client(6,status,strlen(status),out,sizeof(out))==0);
+ assert(media_layer_client(0,files,strlen(files),out,sizeof(out))==0);   /* nothing below */
+ assert(media_layer_client(300,files,strlen(files),out,sizeof(out))==0); /* out of range */
+ /* Without a caption layer the status bar follows the app directly. */
+ static const char *taskbar="VRI-Taskbar#150",*tooltip="VRI-Tooltip#210",*dialog="VRI-com.android.permissioncontroller/x.GrantPermissionsActivity#9";
+ assert(media_layer_client(2,task16,strlen(task16),out,sizeof(out))==0);
+ assert(media_layer_client(3,files,strlen(files),out,sizeof(out))==16);
+ assert(media_layer_client(4,tooltip,strlen(tooltip),out,sizeof(out))==16);
+ assert(media_layer_client(5,dialog,strlen(dialog),out,sizeof(out))==16);
+ assert(media_layer_client(6,status,strlen(status),out,sizeof(out))==0);
+ assert(media_layer_client(7,taskbar,strlen(taskbar),out,sizeof(out))==0);
+ assert(media_layer_client(7,files,strlen(files),out,sizeof(out))==0); /* nothing joins across a system window */
+ assert(media_layer_client(3,"VRI-/x#1",8,out,sizeof(out))==0);
+ assert(media_layer_client(1,"Task=#1",7,out,sizeof(out))==0&&media_z[1].kind==MEDIA_Z_OTHER);
+ assert(media_layer_client(1,"Task=12",7,out,sizeof(out))==0&&media_z[1].kind==MEDIA_Z_OTHER);
  return 0;
 }
