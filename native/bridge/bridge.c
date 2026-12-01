@@ -153,6 +153,8 @@ struct object {
   struct object *next, *parent, *surface, *xdg, *viewport, *region;
   int region_x, region_y, region_width, region_height, region_valid;
   int region_seen; /* this HWC has published a usable input region before */
+  int close_requested; /* the user closed this window; its task is being removed */
+  int close_leftover_reported;
   int task_wake_sent; /* asked the task helper for a fresh snapshot once */
   int viewport_w, viewport_h; /* last wp_viewport destination sent (0: none) */
   int frame_origin_valid, frame_origin_x, frame_origin_y;
@@ -519,6 +521,15 @@ static void geometry(struct object *s) {
     }
     if (task_matches) s->task_wake_sent = 0;
     else request_task_snapshot(s);
+    /* A window the HWC rebuilt from the leftover layers of a task that was
+     * just closed is never given a frame, so it is never mapped. */
+    if (!s->has_bounds && !s->close_requested && close_leftover(s->app_id)) {
+      if (!s->close_leftover_reported) {
+        s->close_leftover_reported = 1;
+        __android_log_print(4, "AnvilDroid", "leftover window of closed task not mapped package=%s", s->app_id);
+      }
+      return;
+    }
   }
   struct object *r = s->region ? s->region : &cached;
   if (!r->valid && s->region_seen) {

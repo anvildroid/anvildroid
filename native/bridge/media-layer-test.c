@@ -95,5 +95,17 @@ int main(void){
  assert(media_layer_client(3,"VRI-/x#1",8,out,sizeof(out))==0);
  assert(media_layer_client(1,"Task=#1",7,out,sizeof(out))==0&&media_z[1].kind==MEDIA_Z_OTHER);
  assert(media_layer_client(1,"Task=12",7,out,sizeof(out))==0&&media_z[1].kind==MEDIA_Z_OTHER);
+ /* A closed task's leftover window is recognised until Android lists a
+  * different task of that package (a relaunch) or about two seconds pass. */
+ task_count=0;profile_tick=100;
+ assert(!close_leftover("org.test.app"));
+ close_remember("org.test.app",7);
+ assert(close_leftover("org.test.app")&&!close_leftover("org.test.other"));
+ task_count=1;tasks[0].id=7;strcpy(tasks[0].package,"org.test.app");
+ assert(close_leftover("org.test.app"));            /* stale snapshot still lists it */
+ tasks[0].id=9;
+ assert(!close_leftover("org.test.app"));           /* relaunched as a new task */
+ task_count=0;profile_tick=100+CLOSE_RECENT_TICKS;
+ assert(!close_leftover("org.test.app"));           /* expired */
  return 0;
 }
