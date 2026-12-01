@@ -364,12 +364,19 @@ pub fn list_apps() -> Result<Vec<AppInfo>, AnvilError> {
     ))
 }
 
+/// The diagnostic app installed by "Install Touch Probe".
+pub const TOUCH_PROBE_PACKAGE: &str = "org.anvildroid.touchprobe";
+
 /// Protect Android and AnvilDroid components from removal through the library.
 pub fn uninstall_block_reason(package: &str) -> Option<&'static str> {
     if package == "cu.axel.smartdock" {
         return Some(
             "Smart Dock is the Android system launcher; removal is disabled in the app library.",
         );
+    }
+    // Touch Probe is an ordinary user app that AnvilDroid installs on request.
+    if package == TOUCH_PROBE_PACKAGE {
+        return None;
     }
     if package == "android"
         || package.starts_with("com.android.")
@@ -455,6 +462,14 @@ pub fn doctor() -> Result<u8, AnvilError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touch_probe_is_not_a_protected_component() {
+        // The GUI installs this APK itself; issue #18.
+        assert!(uninstall_block_reason(TOUCH_PROBE_PACKAGE).is_none());
+        assert!(uninstall_block_reason("org.anvildroid.ime").is_some());
+        assert!(uninstall_block_reason("org.anvildroid.caption").is_some());
+    }
 
     #[test]
     fn inventory_requires_verified_default_runtime_state() {
