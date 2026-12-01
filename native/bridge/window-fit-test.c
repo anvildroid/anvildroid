@@ -169,22 +169,36 @@ int main(void) {
     geometry(&root);
     assert(window_w==1910&&window_h==1000&&window_fit_settled(&root));
     area=game_fit_area(&root);
-    assert(area.x==0&&area.y==0&&area.width==1910&&area.height==1000);
-    assert(child_x==0&&child_y==0&&child_w==1910&&child_h==1000);
-    /* The same independent axes must invert pointer coordinates after the
-     * GPU pitch adjustment, including at the right/bottom content edges. */
-    assert(game_fit_input(&child,1910*256,0)==root.fit_sw*256);
-    assert(game_fit_input(&child,1000*256,1)==root.fit_sh*256);
+    assert(child_x==area.x&&child_y==area.y&&child_w==area.width&&child_h==area.height);
+    if(!gpu) {
+      /* The task is exactly as wide as the window: nothing to fit. */
+      assert(area.x==0&&area.y==0&&area.width==1910&&area.height==1000);
+    } else {
+      /* The pitch-aligned task is narrower than a width the compositor
+       * dictates. The app keeps its shape between two equal bars; it is not
+       * stretched across the gap. */
+      int bar_left=area.x,bar_right=1910-area.x-area.width;
+      assert(root.fit_sw<1910&&bar_left>2&&bar_right>2&&bar_right-bar_left<=1&&bar_left-bar_right<=1);
+      assert(area.y>=0&&area.y<=1&&area.height>=998&&area.height<=1000);
+      long long shape=(long long)area.width*root.fit_sh-(long long)area.height*root.fit_sw;
+      assert(shape<=2LL*root.fit_sw+2LL*root.fit_sh&&-shape<=2LL*root.fit_sw+2LL*root.fit_sh);
+    }
+    /* Pointer coordinates invert the same fit, including at the right and
+     * bottom content edges. */
+    assert(game_fit_input(&child,area.width*256,0)==root.fit_sw*256);
+    assert(game_fit_input(&child,area.height*256,1)==root.fit_sh*256);
     if(gpu) {
       /* A 1px maximize change stays in the same pitch bucket: no Android
        * frame will arrive, so changing only the delivered target must still
-       * repaint the fit and remove its temporary bars. */
+       * repaint the fit for the new width. */
       configure(&top,0,1911,1000,&states);geometry(&root);
       assert(!window_fit_settled(&root));
       root.fit_delivered_w=1911;root.fit_delivered_h=1000;
       root.resize.width=root.resize.height=0;
       geometry(&root);
-      assert(window_fit_settled(&root)&&child_x==0&&child_y==0&&child_w==1911&&child_h==1000);
+      area=game_fit_area(&root);
+      assert(window_fit_settled(&root)&&child_x==area.x&&child_w==area.width&&child_h==area.height);
+      assert(area.x>2&&1911-area.x-area.width>2);
     }
   }
   /* A decoration manager can negotiate client chrome. Its presence must not

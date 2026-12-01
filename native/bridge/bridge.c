@@ -951,6 +951,10 @@ static void close_window(void *data, struct proxy *p) {
   struct object *o = data;
   pthread_mutex_lock(mutex);
   int handled=close_request_app(o->surface);
+  /* Removing the task takes Android a few hundred milliseconds. Take the
+   * window off the screen now; the toplevel is destroyed when the task is
+   * gone, and a close Android refuses leaves a window the user can restore. */
+  if(handled&&o->surface&&o->surface->close_requested){union argument none[1]={{.i=0}};wayland_send(p,13,none);}
   pthread_mutex_unlock(mutex);
   if(handled)return;
   ((void (*)(void *, struct proxy *))o->listener[1])(o->listener_data, p);
