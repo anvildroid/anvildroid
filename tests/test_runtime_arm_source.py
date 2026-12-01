@@ -109,13 +109,18 @@ class ArmSourceTests(unittest.TestCase):
                 source.collect('builtin','unknown',output)
 
     def test_catalog_covers_helper_releases_with_unique_variant_identities(self):
-        self.assertEqual(len(source.CATALOG), 14)  # 13 helper entries + legacy HPE.
-        self.assertEqual(len({entry['sha256'] for entry in source.CATALOG}), 14)
+        self.assertEqual(len(source.CATALOG), 15)  # 13 helper entries + legacy HPE + Teto.
+        self.assertEqual(len({entry['sha256'] for entry in source.CATALOG}), 15)
         self.assertEqual(sum(bool(entry.get('variant')) for entry in source.CATALOG), 5)
         self.assertEqual({sdk for entry in source.CATALOG for sdk in entry['android_sdks']}, {30, 33})
         for entry in source.CATALOG:
-            self.assertRegex(entry['revision'], r'^[a-f0-9]{40}$')
-            self.assertTrue(entry['url'].endswith('/' + entry['revision']))
+            if entry['engine'] == 'teto':
+                # A release asset, not a repository snapshot named by its commit.
+                self.assertTrue(entry['url'].startswith('https://github.com/')
+                                and '/releases/download/' + entry['revision'] + '/' in entry['url'])
+            else:
+                self.assertRegex(entry['revision'], r'^[a-f0-9]{40}$')
+                self.assertTrue(entry['url'].endswith('/' + entry['revision']))
             self.assertRegex(entry['sha256'], r'^[a-f0-9]{64}$')
             if entry.get('variant'):
                 self.assertNotEqual(entry['sha256'], entry['upstream_sha256'])

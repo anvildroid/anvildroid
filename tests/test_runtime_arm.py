@@ -60,6 +60,83 @@ class ArmPayloadTests(unittest.TestCase):
         self.assertFalse((self.output / 'system/etc/init/houdini.rc').exists())
         self.assertFalse((self.output / 'system/etc/binfmt_misc').exists())
 
+    def teto_archive(self, prefix='teto-a13/'):
+        path = self.root / 'teto.zip'
+        with zipfile.ZipFile(path, 'w') as archive:
+            for name in ('system/lib64/libberberis_arm64.so', 'system/lib64/libberberis_arm64_real.so',
+                         'system/lib64/arm64/libc.so', 'system/bin/arm64/linker64',
+                         'system/etc/ld.config.arm64.txt'):
+                archive.writestr(prefix + name, b'fixture')
+            # Sources and notes beside the system tree are not installed.
+            archive.writestr(prefix + 'src/nbpoke-a13.c', b'source')
+            archive.writestr(prefix + 'README.md', b'notes')
+        return path, hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def test_teto_payload_is_64_bit_only_and_accepts_a_wrapping_folder(self):
+        for prefix in ('teto-a13/', ''):
+            with self.subTest(prefix=prefix):
+                path, digest = self.teto_archive(prefix)
+                output = self.root / ('teto-' + str(len(prefix)))
+                arm.stage(path, output, digest)
+                manifest = json.loads((output / 'manifest.json').read_text())
+                self.assertEqual(manifest['engine'], 'teto')
+                self.assertTrue((output / 'system/lib64/libberberis_arm64.so').is_file())
+                self.assertEqual((output / 'system/bin/arm64/linker64').stat().st_mode & 0o777, 0o755)
+                self.assertFalse((output / 'system/src').exists())
+                self.assertFalse(any('README' in name or 'src/' in name for name in manifest['files']))
+                path.unlink()
+
+    def test_teto_bridge_without_its_guest_linker_is_rejected(self):
+        with zipfile.ZipFile(self.archive, 'w') as archive:
+            archive.writestr('system/lib64/libberberis_arm64.so', b'fixture')
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(RuntimeError, 'Incomplete or mixed'): arm.stage(self.archive, self.output, digest)
+        self.assertFalse(self.output.exists())
+
+    def test_teto_mixed_with_another_engine_is_rejected(self):
+        with zipfile.ZipFile(self.archive, 'w') as archive:
+            for name in ('lib64/libberberis_arm64.so', 'bin/arm64/linker64', 'lib/libhoudini.so', 'lib64/libhoudini.so'):
+                archive.writestr('system/' + name, b'fixture')
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(RuntimeError, 'Incomplete or mixed'): arm.stage(self.archive, self.output, digest)
+
+    def test_teto_catalog_entry_is_pinned_for_android_13(self):
+        entries = [item for item in arm.CATALOG if item['engine'] == 'teto']
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertRegex(entry['sha256'], r'^[a-f0-9]{64}$')
+        self.assertTrue(entry['url'].startswith('https://github.com/'))
+        self.assertEqual(entry['android_sdks'], [33])
+        self.assertTrue(entry['experimental'])
+
+    def test_teto_catalog_package_is_refused_on_another_android_release(self):
+        entry = next(item for item in arm.CATALOG if item['engine'] == 'teto')
+        (self.root / 'support').mkdir()
+        compatibility = self.root / 'support/compatibility.json'
+        compatibility.write_text(json.dumps({'sdk': 34}))
+        with self.assertRaisesRegex(RuntimeError, 'Android 13 devices only'):
+            arm.check_target(self.root, entry['sha256'])
+        compatibility.write_text(json.dumps({'sdk': 33}))
+        arm.check_target(self.root, entry['sha256'])
+        compatibility.unlink()
+        arm.check_target(self.root, entry['sha256'])  # unknown device: not judged
+        arm.check_target(self.root, 'f' * 64)        # custom package: not judged
+
+    @unittest.skipUnless(os.geteuid() == 0, 'Root-owned payload verification required')
+    def test_teto_boot_properties_advertise_arm64_only(self):
+        (self.root / 'support').mkdir(); (self.root / 'support/images.json').write_text('{}')
+        def atomic(path, value):
+            path.write_text(json.dumps(value)); path.chmod(0o600)
+        path, _ = self.teto_archive()
+        arm.configure(self.root, True, {}, atomic, path)
+        props = arm.runtime_properties(self.root)
+        self.assertEqual(props['ro.dalvik.vm.native.bridge'], 'libberberis_arm64.so')
+        self.assertEqual(props['ro.product.cpu.abilist32'], 'x86')
+        self.assertNotIn('armeabi', props['ro.product.cpu.abilist'])
+        self.assertNotIn('ro.dalvik.vm.isa.arm', props)
+        self.assertIn('ro.dalvik.vm.isa.arm', arm.BOOT_KEYS)  # a leftover value is removed at boot
+        self.assertEqual(props['ro.berberis.flags'], 'android-mmap-noreserve')
+
     def test_mixed_or_partial_engines_are_rejected(self):
         for names in [('system/lib/libhoudini.so',),
                       ('system/lib/libhoudini.so','system/lib64/libhoudini.so',

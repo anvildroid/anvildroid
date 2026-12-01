@@ -18,11 +18,17 @@ _source_spec.loader.exec_module(_source)
 CATALOG = _source.CATALOG
 
 
+TETO_BRIDGE = 'libberberis_arm64.so'
+
+
 def describe(files, digest):
     engines = [engine for engine, library in (('libndk', 'libndk_translation.so'), ('libhoudini', 'libhoudini.so'))
                if all('system/' + lib + '/' + library in files for lib in ('lib', 'lib64'))]
+    # Teto translates ARM64 only: it has no 32-bit bridge library.
+    if 'system/lib64/' + TETO_BRIDGE in files and 'system/bin/arm64/linker64' in files:
+        engines.append('teto')
     if len(engines) != 1:
-        raise RuntimeError('Incomplete or mixed ARM payload: choose one engine with both 32-bit and 64-bit bridge libraries')
+        raise RuntimeError('Incomplete or mixed ARM payload: choose one engine (libndk_translation or libhoudini with 32-bit and 64-bit bridge libraries, or Teto)')
     engine = engines[0]
     known = next((item for item in CATALOG if item['sha256'] == digest), None)
     if known and known['engine'] != engine:
@@ -44,6 +50,22 @@ PROPERTIES = {
 }
 
 
+# Teto has no 32-bit translator, so ARM 32-bit ABIs are not advertised.
+TETO_PROPERTIES = {
+    'ro.product.cpu.abilist': 'x86_64,arm64-v8a,x86',
+    'ro.product.cpu.abilist32': 'x86',
+    'ro.product.cpu.abilist64': 'x86_64,arm64-v8a',
+    'ro.dalvik.vm.native.bridge': TETO_BRIDGE,
+    'ro.dalvik.vm.isa.arm64': 'x86_64',
+    'ro.enable.native.bridge.exec': '0',
+    'ro.enable.native.bridge.exec64': '0',
+    'ro.berberis.flags': 'android-mmap-noreserve',
+}
+BOOT_KEYS = frozenset(PROPERTIES) | frozenset(TETO_PROPERTIES) | {
+    'ro.enable.native.bridge.exec', 'ro.vendor.enable.native.bridge.exec',
+    'ro.vendor.enable.native.bridge.exec64'}
+
+
 def _payload_prefix(names):
     candidates = set()
     for name in names:
@@ -51,6 +73,9 @@ def _payload_prefix(names):
         parts = path.parts
         if 'prebuilts' in parts:
             candidates.add('/'.join(parts[:parts.index('prebuilts') + 1]) + '/')
+        elif len(parts) > 2 and parts[1] == 'system':
+            # One wrapping folder around an Android system tree.
+            candidates.add(parts[0] + '/system/')
     return next(iter(candidates), '') if len(candidates) == 1 else None
 
 
@@ -164,6 +189,8 @@ def runtime_properties(instance):
         props['ro.ndk_translation.version'] = metadata['library_version']
     if metadata['engine'] == 'libhoudini':
         props['ro.dalvik.vm.native.bridge'] = 'libhoudini.so'
+    if metadata['engine'] == 'teto':
+        return dict(TETO_PROPERTIES)
     return props
 
 ARCHIVE = Path('/usr/local/lib/anvildroid-controller/libndk-0.2.3.zip')
@@ -264,7 +291,20 @@ def info(instance, supported, sources=None):
             'inherited': inherited, 'supported': supported, 'available': available,
             'sources': sources or [],
             'android_sdk': sdk if type(sdk) is int else None,
-            'experimental': True, 'abis': ['armeabi-v7a', 'arm64-v8a']}
+            'experimental': True,
+            'abis': ['arm64-v8a'] if known and known['engine'] == 'teto' else ['armeabi-v7a', 'arm64-v8a']}
+
+
+def check_target(instance, digest):
+    """Refuse a catalog package built for another Android release when that
+    would not boot. Custom packages and unknown devices are not judged."""
+    known = next((item for item in CATALOG if item['sha256'] == digest), None)
+    if not known or known['engine'] != 'teto': return
+    try:
+        sdk = json.loads((instance / 'support/compatibility.json').read_text()).get('sdk')
+    except (OSError, ValueError, AttributeError): return
+    if type(sdk) is int and sdk not in known['android_sdks']:
+        raise RuntimeError('This Teto package is built for ' + known['android'].split(';')[0] + ' devices only')
 
 
 def configure(instance, enabled, images, atomic, archive=None, provider='libndk_translation 0.2.3'):
@@ -274,6 +314,7 @@ def configure(instance, enabled, images, atomic, archive=None, provider='libndk_
     if enabled:
         source = archive or ARCHIVE
         expected = SHA256 if source == ARCHIVE else hashlib.sha256(source.read_bytes()).hexdigest()
+        check_target(instance, expected)
         payload = payload_path(instance, expected)
         if payload.exists():
             current = verify(payload)['archive_sha256']

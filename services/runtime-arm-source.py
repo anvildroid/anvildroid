@@ -97,6 +97,14 @@ CATALOG = [
              patch_sha256='37add0f39f2c249c01466b00aa8d220ba101a1d7d199b1c2e34ed916757d47fc'),
     _release('libhoudini', 'WSA11 38765', 'cf7f970f6004f0c329b0464e3d65f9b0e2baea91',
              'dc4e559acdc7d6c42d7d0e44c97e268074d23a4789f59c218a12ee5509aa774c', 11, 'Intel / AMD'),
+    # Open-source ARM64 translator (Apache-2.0, based on AOSP Berberis). The
+    # upstream builds target Android 17; this bundle carries the Android 13 port.
+    {'engine': 'teto', 'version': '16.0.0 for Android 13 (bundle v1.0.0)',
+     'label': 'teto / 16.0.0 for Android 13 (bundle v1.0.0)', 'revision': 'v1.0.0',
+     'sha256': '8a70cd0129ab9a6fedc3c53088ae031e9e3db0797df41e99990463080b085030',
+     'url': 'https://github.com/YuryenUcahh/teto-waydroid-a13/releases/download/v1.0.0/teto-a13-files.zip',
+     'android': 'Android 13; Intel / AMD; ARM64 apps only', 'android_sdks': [33], 'cpu': 'Intel / AMD',
+     'source_name': 'YuryenUcahh/teto-waydroid-a13 on GitHub', 'experimental': True},
     # Preserve the identity of packages imported before variant support.
     _release('libhoudini', 'HPE 14.0.0 GoogleGame com1.3 (legacy, unpatched)',
              '2f8f088671182e17e67321e098e8411a3972a628',
