@@ -1081,7 +1081,7 @@ def app_action(instance, identifier, action, package, desktop=False, generation=
                 # cannot be changed by the host-window resize bridge.
                 listing = android('cmd', 'activity', 'stack', 'list')
                 window_args = freeform_launch_arguments(listing, package)
-                if int(sdk) >= 37 and user == 0:
+                if user == 0:
                     tasks_before = listing
         output = android('am', 'start', '--user', str(user), *window_args, '-n', components[0])
         if tasks_before is not None:
@@ -1432,10 +1432,10 @@ HOST_WINDOW_SETTINGS = {
 
 
 def configure_window_transitions(instance, shell, desktop, sdk):
-    """Apply HOST_WINDOW_SETTINGS while Android 17 is shown in host windows
+    """Apply HOST_WINDOW_SETTINGS while Android 16 or later is shown in host windows
     and put the user's values back afterwards."""
     marker = instance / 'host-desktop-transitions'
-    if desktop and sdk >= 37:
+    if desktop and sdk >= 36:
         if not marker.exists():
             saved = {key: shell('settings', 'get', 'global', key).strip() for key in HOST_WINDOW_SETTINGS}
             marker.write_text(json.dumps(saved))
@@ -1632,11 +1632,11 @@ def install_clone_overlay(vendor, source=CLONE_OVERLAY):
 
 
 def install_caption_overlay(vendor, sdk, source=CAPTION_OVERLAY):
-    """Android 17 puts its own caption on every freeform task. In a host
+    """Android 16 and later put their own caption on every freeform task. In a host
     window it is an empty strip below AnvilDroid's title bar, and dragging it
     moves the task out of the window. Earlier releases have no such resource
     and keep their own handling."""
-    if type(sdk) is int and sdk >= 37:
+    if type(sdk) is int and sdk >= 36:
         return install_vendor_overlay(vendor, 'AnvilDroidWindowCaption', source)
     remove_vendor_overlay(vendor, 'AnvilDroidWindowCaption')
     return False
@@ -1748,7 +1748,14 @@ def boot(instance, identifier, generation, state, stopping, done, desktop=None, 
         shell('settings', '--user', '0', 'put', 'secure', 'lockscreen.disabled', '1')
         try:
             shell('locksettings', 'clear', '--user', '0')
+            # Android 16 reads this, not the secure setting, at the next boot.
+            shell('locksettings', 'set-disabled', '--user', '0', 'true')
             shell('wm', 'dismiss-keyguard')
+            # On a first boot Keyguard can come up just after that request.
+            for _ in range(5):
+                if 'mKeyguardShowing=true' not in shell('dumpsys', 'activity', 'activities'): break
+                time.sleep(1)
+                shell('wm', 'dismiss-keyguard')
         except (RuntimeError, subprocess.TimeoutExpired):
             pass
         # Some GApps images keep Setup Wizard alive after boot and write the

@@ -114,6 +114,7 @@ class WorkerPermissions(unittest.TestCase):
             values=iter(['36','true','','','false','123'])
             def shell(*args):
                 calls.append(args)
+                if args[0]=='settings': return 'null'  # window transitions, tested below
                 return '' if args[0]=='kill' else next(values)
             worker.configure_host_desktop(instance,shell,True)
             self.assertTrue((instance/'host-desktop-overlay').exists())
@@ -127,7 +128,7 @@ class WorkerPermissions(unittest.TestCase):
             self.assertFalse((instance/'host-desktop-overlay').exists())
             self.assertIn(('cmd','overlay','disable','--user','0','com.android.shell:AnvilDroidHostDesktop'),calls)
 
-    def test_android17_window_transitions_are_disabled_for_host_windows_and_restored(self):
+    def test_android16_window_transitions_are_disabled_for_host_windows_and_restored(self):
         with tempfile.TemporaryDirectory() as directory:
             instance=Path(directory)
             settings={'transition_animation_scale':'1.0','window_animation_scale':'null','force_resizable_activities':'null'}
@@ -138,9 +139,9 @@ class WorkerPermissions(unittest.TestCase):
                 if args[:3]==('settings','put','global'): settings[args[3]]=args[4]
                 if args[:3]==('settings','delete','global'): settings[args[3]]='null'
                 return ''
+            worker.configure_window_transitions(instance,shell,True,35)
+            self.assertEqual(calls,[])  # Android 15 keeps its animations
             worker.configure_window_transitions(instance,shell,True,36)
-            self.assertEqual(calls,[])  # Android 16 keeps its animations
-            worker.configure_window_transitions(instance,shell,True,37)
             self.assertEqual(settings,{'transition_animation_scale':'0','window_animation_scale':'0','force_resizable_activities':'1'})
             # A second start must not record the disabled values as the user's.
             worker.configure_window_transitions(instance,shell,True,37)

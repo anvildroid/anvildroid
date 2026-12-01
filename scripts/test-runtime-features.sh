@@ -4,7 +4,7 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
-for suite in setup nvidia-native desktop-mode compatibility app-clones data-location image-download shares default-shares default-binder default-native-pool default-stop default-session-folder device components diagnostics features overlay portable-packaging camera backup inspect logs capture proxy performance migrate-source controller-takeover provision-support default-apps; do
+for suite in setup nvidia-native desktop-mode compatibility app-clones data-location image-download image-catalog shares default-shares default-binder default-native-pool default-stop default-session-folder device components diagnostics features overlay portable-packaging camera backup inspect logs capture proxy performance migrate-source controller-takeover provision-support default-apps; do
   python3 "services/$suite-test.py"
 done
 for suite in compatibility shares runtime-actions; do

@@ -86,9 +86,15 @@ static int media_z_task_id(const char *name,unsigned long length) {
  * tasks in Z order under plain names and must not join the task below them:
  * the task's caption layer is not always there to separate the two. */
 static int media_z_app_window(const char *name,unsigned long length) {
-  if(length<=4||strncmp(name,"VRI-",4))return 0;
-  for(unsigned long i=4;i<length&&name[i]!='#';++i)if(name[i]=='/')return i>4;
-  return (length>16&&!strncmp(name+4,"PopupWindow:",12))||(length>11&&!strncmp(name+4,"Tooltip#",8));
+  /* Android 16 names an activity window "package/class#n", untagged and
+   * without the Android 17 prefix. Returns the prefix length plus one. */
+  unsigned long skip=length>4&&!strncmp(name,"VRI-",4)?4:0;
+  for(unsigned long i=skip;i<length&&name[i]!='#';++i) {
+    if(name[i]==' ')break;
+    if(name[i]=='/')return i>skip?(int)skip+1:0;
+  }
+  if(!skip)return 0;
+  return (length>16&&!strncmp(name+4,"PopupWindow:",12))||(length>11&&!strncmp(name+4,"Tooltip#",8))?5:0;
 }
 static int media_layer_client(uint32_t z,const char *name,unsigned long length,char *out,size_t capacity) {
   if(!name||!length||length>1024)return 0;
@@ -104,7 +110,7 @@ static int media_layer_client(uint32_t z,const char *name,unsigned long length,c
   }
   if(id<=0)return 0;
   media_client_windows=1;
-  int n=snprintf(out,capacity,"TID:%d#%.*s",id,(int)(length-4),name+4);
+  int n=snprintf(out,capacity,"TID:%d#%.*s",id,(int)(length-(client-1)),name+(client-1));
   return n>0&&(size_t)n<capacity?id:0;
 }
 

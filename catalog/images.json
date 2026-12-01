@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "images": [
+    {
+      "id": "atv-24.0-20261017-vanilla",
+      "name": "LineageOS 24.0 · Android 17",
+      "publisher": "WayDroid-ATV",
+      "android": "17",
+      "google": false,
+      "min_version": "0.1.16",
+      "system": {
+        "filename": "lineage-24.0-20261017-VANILLA-waydroid_x86_64-system.zip",
+        "sha256": "4c7e13a39bcbecc598726c959c6f4eb2aa8a89e67f2902581ab250ec6a75184b",
+        "bytes": 1167848338,
+        "url": "https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20261017/lineage-24.0-20261017-VANILLA-waydroid_x86_64-system.zip"
+      },
+      "vendor": {
+        "filename": "lineage-24.0-20261017-MAINLINE-waydroid_x86_64-vendor.zip",
+        "sha256": "bf96441172f1fb3c43e62c72d074fa856b8bafc35737ff9f143dbad5d545c7fc",
+        "bytes": 260970514,
+        "url": "https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20261017/lineage-24.0-20261017-MAINLINE-waydroid_x86_64-vendor.zip"
+      }
+    },
+    {
+      "id": "atv-24.0-20261017-gapps",
+      "name": "LineageOS 24.0 · Android 17 · Google apps",
+      "publisher": "WayDroid-ATV",
+      "android": "17",
+      "google": true,
+      "min_version": "0.1.16",
+      "system": {
+        "filename": "lineage-24.0-20261017-GAPPS-waydroid_x86_64-system.zip",
+        "sha256": "f85e8c795757c12bab0430ff798b1ebaaae4e1bb95f38e496d135e0c669f059e",
+        "bytes": 1493410599,
+        "url": "https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20261017/lineage-24.0-20261017-GAPPS-waydroid_x86_64-system.zip"
+      },
+      "vendor": {
+        "filename": "lineage-24.0-20261017-MAINLINE-waydroid_x86_64-vendor.zip",
+        "sha256": "bf96441172f1fb3c43e62c72d074fa856b8bafc35737ff9f143dbad5d545c7fc",
+        "bytes": 260970514,
+        "url": "https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20261017/lineage-24.0-20261017-MAINLINE-waydroid_x86_64-vendor.zip"
+      }
+    },
+    {
+      "id": "atv-23.2-20260717-vanilla",
+      "name": "LineageOS 23.2 · Android 16",
+      "publisher": "WayDroid-ATV",
+      "android": "16",
+      "google": false,
+      "min_version": "0.1.16",
+      "system": {
+        "filename": "lineage-23.2-20260717-VANILLA-waydroid_x86_64-system.zip",
+        "sha256": "152e0f5c01cf10cc4c7ec93723c286308a06cb1334e6eeb4a4039cb345f97ae4",
+        "bytes": 1103813388,
+        "url": "https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20260717/lineage-23.2-20260717-VANILLA-waydroid_x86_64-system.zip"
+      },
+      "vendor": {
+        "filename": "lineage-23.2-20260717-MAINLINE-waydroid_x86_64-vendor.zip",
+        "sha256": "28dfbd0e423dff6d5c7d2e34e15011fbaf4865da769d9923b84656d87e9f4d3c",
+        "bytes": 210854104,
+        "url": "https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20260717/lineage-23.2-20260717-MAINLINE-waydroid_x86_64-vendor.zip"
+      }
+    },
+    {
+      "id": "atv-23.2-20260717-gapps",
+      "name": "LineageOS 23.2 · Android 16 · Google apps",
+      "publisher": "WayDroid-ATV",
+      "android": "16",
+      "google": true,
+      "min_version": "0.1.16",
+      "system": {
+        "filename": "lineage-23.2-20260717-GAPPS-waydroid_x86_64-system.zip",
+        "sha256": "f64a746f2ec50417ebb363ad1da1104d5cc71bb39d89ff21a264b5cacaeb006a",
+        "bytes": 1401642604,
+        "url": "https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20260717/lineage-23.2-20260717-GAPPS-waydroid_x86_64-system.zip"
+      },
+      "vendor": {
+        "filename": "lineage-23.2-20260717-MAINLINE-waydroid_x86_64-vendor.zip",
+        "sha256": "28dfbd0e423dff6d5c7d2e34e15011fbaf4865da769d9923b84656d87e9f4d3c",
+        "bytes": 210854104,
+        "url": "https://github.com/WayDroid-ATV/waydroid-builds/releases/download/20260717/lineage-23.2-20260717-MAINLINE-waydroid_x86_64-vendor.zip"
+      }
+    }
+  ]
+}

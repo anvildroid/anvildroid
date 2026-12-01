@@ -141,9 +141,10 @@ class Overlay(unittest.TestCase):
             vendor = root / 'vendor'
             vendor.mkdir()
             target = vendor / 'overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk'
-            for sdk in (33, 36, None, '37'):
+            for sdk in (33, 35, None, '37'):
                 self.assertFalse(worker.install_caption_overlay(vendor, sdk, source))
                 self.assertFalse(target.exists())
+            self.assertTrue(worker.install_caption_overlay(vendor, 36, source))
             self.assertTrue(worker.install_caption_overlay(vendor, 37, source))
             self.assertEqual(target.read_bytes(), b'PK\x03\x04caption')
             # The same device data started with an older image must lose it again.

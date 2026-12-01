@@ -95,6 +95,19 @@ int main(void){
  assert(media_layer_client(3,"VRI-/x#1",8,out,sizeof(out))==0);
  assert(media_layer_client(1,"Task=#1",7,out,sizeof(out))==0&&media_z[1].kind==MEDIA_Z_OTHER);
  assert(media_layer_client(1,"Task=12",7,out,sizeof(out))==0&&media_z[1].kind==MEDIA_Z_OTHER);
+ /* Android 16: activity windows are untagged "package/class#n" layers above their task. */
+ static const char *task12="Task=12#176",*settings="com.android.settings/com.android.settings.Settings#191";
+ static const char *pane="com.android.settings/com.android.settings.Settings$NetworkDashboardActivity#195";
+ static const char *shade="NotificationShade#169",*record="83b4034 com.android.settings/com.android.settings.Settings#183";
+ assert(media_layer_client(6,task12,strlen(task12),out,sizeof(out))==0);
+ assert(media_layer_client(7,settings,strlen(settings),out,sizeof(out))==12);
+ assert(!strcmp(out,"TID:12#com.android.settings/com.android.settings.Settings#191"));
+ assert(media_layer_client(8,pane,strlen(pane),out,sizeof(out))==12);
+ assert(media_layer_client(9,"Caption of Task=12#201",22,out,sizeof(out))==0);
+ assert(media_layer_client(10,shade,strlen(shade),out,sizeof(out))==0);
+ assert(media_layer_client(7,record,strlen(record),out,sizeof(out))==0);
+ assert(media_layer_client(7,"TID:12#com.android.settings/x#1",31,out,sizeof(out))==0); /* already tagged */
+ assert(media_layer_client(7,"/x#1",4,out,sizeof(out))==0);
  /* A closed task's leftover window is recognised until Android lists a
   * different task of that package (a relaunch) or about two seconds pass. */
  task_count=0;profile_tick=100;
