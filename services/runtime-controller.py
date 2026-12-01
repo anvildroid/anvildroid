@@ -201,7 +201,7 @@ class Store:
         self.mutex = threading.RLock()
         # Signalled on every registry commit; `watch` clients wait on it.
         self.changed = threading.Condition(threading.Lock())
-        self.catalog = catalog_module.Catalog()
+        self.catalog = catalog_module.Catalog(Path(root) / 'image-catalog.json')
         self.active_jobs = set()
         # Shared, non-runtime resources reserved while slow I/O runs unlocked.
         self.reservations = set()

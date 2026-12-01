@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import re
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -151,6 +152,37 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual((report['status'], report['report']['community']), ('Ready', []))
         self.assertIn('Invalid', report['report']['community_error'])
         self.assertEqual(state.selection('GAPPS', 'a' * 64, 'a' * 64)['flavor'], 'GAPPS')
+
+    def test_last_check_is_kept_across_restarts_as_a_previous_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'image-catalog.json'
+            self.assertIsNone(catalog.Catalog(path).request(False)['report'])
+            fetch = lambda channel: self.community(min_version='0.2.0') if channel == 'COMMUNITY' else payload(channel)
+            first = catalog.Catalog(path)
+            with patch.object(catalog.platform, 'machine', return_value='x86_64'), patch.object(catalog, 'fetch', side_effect=fetch):
+                first.check()
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            with patch.object(catalog, 'fetch', side_effect=AssertionError('no network')):
+                shown = catalog.Catalog(path).request(False)
+                self.assertEqual((shown['status'], shown['report']['variants']), ('Idle', first.state['report']['variants']))
+                self.assertFalse(shown['report']['community'][0]['compatible'])
+                # After an app update the same stored list is judged again.
+                with patch.object(catalog, 'VERSION', '0.2.0'):
+                    self.assertTrue(catalog.Catalog(path).request(False)['report']['community'][0]['compatible'])
+                # A download still needs a current check.
+                with self.assertRaisesRegex(RuntimeError, 'Check official images again'):
+                    catalog.Catalog(path).selection('GAPPS', 'a' * 64, 'a' * 64)
+
+    def test_untrusted_or_damaged_saved_check_is_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'image-catalog.json'
+            for text, mode in (('{broken', 0o600), ('{"checked_at": 1}', 0o600), ('[]', 0o600),
+                               ('{"checked_at": 1, "variants": [], "community": [{"id": "x", "system": {}, "vendor": {}}]}', 0o600),
+                               ('{"checked_at": 1, "variants": [], "community": []}', 0o644)):
+                path.write_text(text); path.chmod(mode)
+                with self.subTest(text=text, mode=mode): self.assertIsNone(catalog.Catalog(path).request(False)['report'])
+            path.unlink(); path.symlink_to('/etc/hostname')
+            self.assertIsNone(catalog.Catalog(path).request(False)['report'])
 
 
 if __name__ == '__main__': unittest.main()
