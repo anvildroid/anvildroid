@@ -63,13 +63,17 @@ static void game_fit_report_transport(struct object *layer) {
   layer->transport_seen=1;layer->transport_reported=layer->buffer_transport;
 }
 static struct game_fit_rect game_fit_area(struct object *s) {
-  /* Once layout has reached its requested bounds, fill the accepted frame.
-   * NVIDIA's <=63px pitch alignment and fractional-scale rounding must not
-   * leave permanent bars in maximized windows. Only the old snapshot during
-   * relayout and Keep resolution retain an aspect-preserving contain fit. */
-  if(!game_fit_enabled(s) && window_fit_settled(s))
+  /* Once layout has reached its requested bounds, fill the accepted frame
+   * when only fractional-scale rounding separates the two. A larger gap is
+   * NVIDIA's <=63px pitch alignment in a window whose width the compositor
+   * dictates (maximized, tiled): stretching the app across it distorts the
+   * picture by a few percent, so it keeps its shape between two bars. The old
+   * snapshot during relayout and Keep resolution use the same contain fit. */
+  struct game_fit_rect contained=game_fit_rect(s->fit_sw,s->fit_sh,s->fit_w,s->fit_h);
+  if(!game_fit_enabled(s) && window_fit_settled(s) &&
+     s->fit_w-contained.width<=2 && s->fit_h-contained.height<=2)
     return (struct game_fit_rect){0,0,s->fit_w,s->fit_h};
-  return game_fit_rect(s->fit_sw,s->fit_sh,s->fit_w,s->fit_h);
+  return contained;
 }
 static int game_fit_scaled(struct object *s,int value,int axis) {
   struct game_fit_rect r=game_fit_area(s);

@@ -114,6 +114,7 @@ class WorkerPermissions(unittest.TestCase):
             values=iter(['36','true','','','false','123'])
             def shell(*args):
                 calls.append(args)
+                if args[0]=='settings': return 'null'  # window transitions, tested below
                 return '' if args[0]=='kill' else next(values)
             worker.configure_host_desktop(instance,shell,True)
             self.assertTrue((instance/'host-desktop-overlay').exists())
@@ -126,6 +127,55 @@ class WorkerPermissions(unittest.TestCase):
             worker.configure_host_desktop(instance,shell,False)
             self.assertFalse((instance/'host-desktop-overlay').exists())
             self.assertIn(('cmd','overlay','disable','--user','0','com.android.shell:AnvilDroidHostDesktop'),calls)
+
+    def test_android16_window_transitions_are_disabled_for_host_windows_and_restored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            instance=Path(directory)
+            settings={'transition_animation_scale':'1.0','window_animation_scale':'null','force_resizable_activities':'null'}
+            calls=[]
+            def shell(*args):
+                calls.append(args)
+                if args[:3]==('settings','get','global'): return settings[args[3]]
+                if args[:3]==('settings','put','global'): settings[args[3]]=args[4]
+                if args[:3]==('settings','delete','global'): settings[args[3]]='null'
+                return ''
+            worker.configure_window_transitions(instance,shell,True,35)
+            self.assertEqual(calls,[])  # Android 15 keeps its animations
+            worker.configure_window_transitions(instance,shell,True,36)
+            self.assertEqual(settings,{'transition_animation_scale':'0','window_animation_scale':'0','force_resizable_activities':'1'})
+            # A second start must not record the disabled values as the user's.
+            worker.configure_window_transitions(instance,shell,True,37)
+            worker.configure_window_transitions(instance,shell,False,37)
+            self.assertEqual(settings,{'transition_animation_scale':'1.0','window_animation_scale':'null','force_resizable_activities':'null'})
+            self.assertFalse((instance/'host-desktop-transitions').exists())
+            calls.clear()
+            worker.configure_window_transitions(instance,shell,False,37)
+            self.assertEqual(calls,[])
+            # A damaged record falls back to Android's defaults, never to a shell argument.
+            (instance/'host-desktop-transitions').write_text('{"transition_animation_scale":"1; reboot"}')
+            worker.configure_window_transitions(instance,shell,False,37)
+            self.assertIn(('settings','delete','global','transition_animation_scale'),calls)
+
+    def test_android17_launch_bounds_are_requested_only_for_a_newly_created_task(self):
+        line='  taskId=84: com.android.deskclock/com.android.deskclock.DeskClock bounds=[278,141][1706,1062] userId=0 visible=true'
+        other='  taskId=80: com.android.settings/com.android.settings.Settings bounds=[402,221][850,925] userId=0'
+        before='RootTask id=80 bounds=[0,0][1984,1280]\n'+other+'\n'
+        after=before+line+'\n'
+        bounds=worker.launch_bounds
+        self.assertEqual(bounds(before,after,'com.android.deskclock',''),(84,278,141,278+448,141+704))
+        profile='{"version":1,"runtime":"r","package":"com.android.deskclock","normal_content":{"width":901,"height":824},"maximized":false}'
+        self.assertEqual(bounds(before,after,'com.android.deskclock',profile),(84,278,141,278+901,141+824))
+        # Already open, maximized, already that size, ambiguous or absent: leave it alone.
+        self.assertIsNone(bounds(after,after,'com.android.deskclock',''))
+        self.assertIsNone(bounds(before,after,'com.android.deskclock',profile.replace('false','true')))
+        sized=before+'  taskId=84: com.android.deskclock/x bounds=[278,141][726,845] userId=0\n'
+        self.assertIsNone(bounds(before,sized,'com.android.deskclock',''))
+        self.assertIsNone(bounds(before,after+line.replace('84','85')+'\n','com.android.deskclock',''))
+        self.assertIsNone(bounds(before,before,'com.android.deskclock',''))
+        # A package name is matched whole, and a damaged profile falls back to the default size.
+        self.assertIsNone(bounds(before,after,'com.android.desk',''))
+        self.assertEqual(bounds(before,after,'com.android.deskclock','{"normal_content":{"width":"1; reboot","height":9}}'),(84,278,141,726,845))
+        self.assertEqual(bounds(before,after,'com.android.deskclock','not json'),(84,278,141,726,845))
 
     def test_binder_filesystem_reports_kernel_support(self):
         with patch.object(worker.shutil, 'which', return_value=None), \

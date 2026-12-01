@@ -93,6 +93,13 @@ int main(void) {
   assert(absolute_pointer_button(&pointer,0x110,1)&&last[1]==0&&pointer.absolute_buttons==1);
   assert(absolute_pointer_update(&pointer,820*256,244*256,1)&&last[1]==2);
   absolute_pointer_leave(&pointer);assert(last[1]==1&&!pointer.absolute_buttons&&!pointer.absolute_valid);
+  /* Android 17 images keep a one-pixel task caption that drags the task:
+   * the pointer never lands on the task's first row there. */
+  assert(absolute_pointer_update(&pointer,810*256,0,1)&&pointer.absolute_y==tasks[0].y);
+  media_client_windows=1;
+  assert(absolute_pointer_update(&pointer,810*256,0,1)&&pointer.absolute_y==tasks[0].y+1);
+  assert(absolute_pointer_update(&pointer,810*256,234*256,1)&&pointer.absolute_y==234);
+  media_client_windows=0;absolute_pointer_leave(&pointer);
   struct object layer={.p=&child};
   struct object sublayer={.p=&sub_proxy,.protocol_name="wl_subsurface",.surface=&layer,.parent=&s,.x=760,.y=154};
   s.next=&sublayer;sublayer.next=&layer;pointer.pointer_surface=&child;

@@ -568,9 +568,13 @@ static void csd_pointer_button(void *data, struct proxy *p, uint32_t serial, uin
         if (action==CSD_MAXIMIZE) {
           csd_toggle_maximize(f);
         }
-        if (action==CSD_CLOSE && f->top->listener && !close_request_app(f->top->surface)) {
-          closed=(void (*)(void *,struct proxy *))f->top->listener[1];
-          closed_data=f->top->listener_data; closed_proxy=f->top->p;
+        if (action==CSD_CLOSE && f->top->listener) {
+          if (!close_request_app(f->top->surface)) {
+            closed=(void (*)(void *,struct proxy *))f->top->listener[1];
+            closed_data=f->top->listener_data; closed_proxy=f->top->p;
+          } else if (f->top->surface && f->top->surface->close_requested) {
+            wayland_send(f->top->p,13,0); /* off the screen now; see close_window */
+          }
         }
         if (action>=CSD_MINIMIZE) __android_log_print(4,"AnvilDroidCsd","host button action=%d",action);
       }

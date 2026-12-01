@@ -123,6 +123,19 @@ resize_app_task() {
         set -- $origin
         [ "$#" -eq 2 ] || return 1
         left=$1 top=$2
+        # A task that grows at its old origin can pass the edge of Android's
+        # display, where SurfaceFlinger cuts it off (a maximized window showed
+        # its right part black). Slide it back only as far as needed.
+        display_w=$(getprop waydroid.display_width) display_h=$(getprop waydroid.display_height)
+        case "$display_w:$display_h" in
+            *[!0-9:]*|:*|*:) ;;
+            *)
+                [ "$((left+width))" -le "$display_w" ] || left=$((display_w-width))
+                [ "$((top+height))" -le "$display_h" ] || top=$((display_h-height))
+                [ "$left" -ge 0 ] || left=0
+                [ "$top" -ge 0 ] || top=0
+                ;;
+        esac
     fi
     cmd activity task resize "$task" "$left" "$top" "$((left+width))" "$((top+height))"
 }

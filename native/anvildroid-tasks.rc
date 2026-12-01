@@ -4,4 +4,4 @@ on post-fs-data
 service anvildroid-task-bridge /system/bin/sh /vendor/bin/anvildroid-tasks.sh
     class late_start
     user shell
-    group shell system
+    group shell system readproc

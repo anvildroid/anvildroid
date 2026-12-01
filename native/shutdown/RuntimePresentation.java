@@ -23,7 +23,22 @@ public final class RuntimePresentation {
     private static void put(String key, String value) throws Exception {
         PROPS.getMethod("set", String.class, String.class).invoke(null, key, value);
     }
+    // Android 17 framework calls read ApplicationSharedMemory, which only
+    // zygote-started processes receive. A bare app_process must create one.
+    static void prepareFramework() {
+        try {
+            Class<?> memory = Class.forName("com.android.internal.os.ApplicationSharedMemory");
+            try { memory.getMethod("getInstance").invoke(null); return; }
+            catch (java.lang.reflect.InvocationTargetException missing) { /* create below */ }
+            memory.getMethod("setInstance", memory).invoke(null, memory.getMethod("create").invoke(null));
+        } catch (ClassNotFoundException | NoSuchMethodException older) {
+            // Earlier Android releases have no such requirement.
+        } catch (Exception e) {
+            System.err.println("ApplicationSharedMemory setup failed: " + e);
+        }
+    }
     public static void main(String[] args) {
+        prepareFramework();
         try {
             if (args.length != 2 || !args[1].matches("[a-f0-9]{32}") ||
                     !(args[0].equals("enter") || args[0].equals("leave") || args[0].equals("recover") || args[0].equals("show")))
@@ -38,7 +53,11 @@ public final class RuntimePresentation {
             }
             System.out.println("ANVILDROID_PRESENTATION_OK");
         } catch (Exception e) {
-            System.err.println("Presentation transition failed: " + e);
+            // Reflection wraps the framework's own error; report that one.
+            Throwable cause = e;
+            while (cause instanceof java.lang.reflect.InvocationTargetException && cause.getCause() != null)
+                cause = cause.getCause();
+            System.err.println("Presentation transition failed: " + cause);
             System.exit(1);
         }
     }

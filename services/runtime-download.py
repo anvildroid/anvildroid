@@ -111,7 +111,10 @@ def trusted_url(url):
     if (parsed.scheme != 'https' or parsed.username or parsed.password
             or parsed.port not in (None, 443)
             or not (host in ('sourceforge.net', 'downloads.sourceforge.net')
-                    or host.endswith('.dl.sourceforge.net'))):
+                    or host.endswith('.dl.sourceforge.net')
+                    # Pinned community builds are release files on GitHub.
+                    or host in ('github.com', 'release-assets.githubusercontent.com',
+                                'objects.githubusercontent.com'))):
         raise RuntimeError('Image download redirected outside the trusted HTTPS mirrors')
     return url
 
@@ -137,7 +140,7 @@ def archive_info(path, expected, kind, cancel):
             check_cancel(cancel)
             digest.update(block)
     if path.stat().st_size != expected['bytes'] or digest.hexdigest() != expected['sha256']:
-        raise RuntimeError(f'{kind} archive size or SHA-256 does not match official OTA metadata')
+        raise RuntimeError(f'{kind} archive size or SHA-256 does not match the published image metadata')
     with zipfile.ZipFile(path) as archive:
         entries = archive.infolist()
         if len(entries) != 1:
@@ -635,6 +638,9 @@ class Downloads:
             self.state = {'id': uuid.uuid4().hex, 'owner_uid': uid, 'status': 'Downloading',
                           'flavor': variant['flavor'], 'download_bytes': variant['download_bytes'],
                           'received_bytes': 0, 'phase': 'Starting download', 'error': None, 'images': {}}
+            if variant.get('custom_name'):
+                # A pinned community download, shown as a download rather than a local import.
+                self.state.update(custom_name=variant['custom_name'][:128], community=True)
             atomic(self.state_path, self.state)
             self.thread = threading.Thread(target=self.run, args=(copy.deepcopy(variant), segments), daemon=True, name='image-download')
             self.thread.start()

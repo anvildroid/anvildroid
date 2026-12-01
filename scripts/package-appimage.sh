@@ -65,7 +65,7 @@ target_dir=${CARGO_TARGET_DIR:-"$root/target"}
 gui="$target_dir/release/anvildroid-gui"
 cli="$target_dir/release/anvildroid"
 [ -x "$gui" ] || { echo "Missing GUI binary: $gui" >&2; exit 1; }
-for artifact in "$cli" target/native/libanvildroid-path-guard.so target/native/libanvildroid-runtime-window.so target/native/libanvildroid-window.so target/native/overlay-key.p12 target/native/AnvilDroidUsers.apk target/ime/AnvilDroidIme.apk target/shutdown/anvildroid-shutdown.jar; do
+for artifact in "$cli" target/native/libanvildroid-path-guard.so target/native/libanvildroid-runtime-window.so target/native/libanvildroid-window.so target/native/overlay-key.p12 target/native/AnvilDroidUsers.apk target/native/AnvilDroidWindowCaption.apk target/ime/AnvilDroidIme.apk target/shutdown/anvildroid-shutdown.jar; do
   [ -s "$artifact" ] || { echo "Missing portable artifact: $artifact" >&2; exit 1; }
 done
 cmp -s target/native/libanvildroid-window.so target/native/libanvildroid-runtime-window.so || {
@@ -138,7 +138,7 @@ cp native/menu-font-OFL.txt "$appdir/native/"
 mkdir -p "$appdir/target/input-diagnostic"
 cp target/input-diagnostic/scrcpy-server-cancel.jar "$appdir/target/input-diagnostic/"
 cp target/native/libanvildroid-path-guard.so target/native/libanvildroid-runtime-window.so target/native/libanvildroid-window.so \
-  target/native/overlay-key.p12 target/native/AnvilDroidUsers.apk "$appdir/target/native/"
+  target/native/overlay-key.p12 target/native/AnvilDroidUsers.apk target/native/AnvilDroidWindowCaption.apk "$appdir/target/native/"
 cp target/ime/AnvilDroidIme.apk "$appdir/target/ime/"
 cp target/shutdown/anvildroid-shutdown.jar "$appdir/target/shutdown/"
 # aapt/apksigner, a private Java runtime, slirp4netns and patchelf: hosts such as
@@ -188,7 +188,7 @@ for helper in WebKitWebProcess WebKitNetworkProcess WebKitGPUProcess injected-bu
 done
 squash="$stage/inspect/squashfs-root"
 for bundled in scripts/bootstrap-appimage.py scripts/controller-payload.txt scripts/start-runtime-controller.py scripts/setup-waydroid.py scripts/install-runtime-controller.py scripts/install-runtime-apparmor.py scripts/install-runtime-selinux.py scripts/apk-align.py \
-    target/native/libanvildroid-runtime-window.so target/native/overlay-key.p12 target/native/AnvilDroidUsers.apk \
+    target/native/libanvildroid-runtime-window.so target/native/overlay-key.p12 target/native/AnvilDroidUsers.apk target/native/AnvilDroidWindowCaption.apk \
     target/ime/AnvilDroidIme.apk target/shutdown/anvildroid-shutdown.jar \
     native/anvildroid-apps.sh native/overlay/AndroidManifest.xml native/lxc-templates/config_base \
     packaging/systemd/anvildroid-controller.service packaging/systemd/anvildroid-controller.socket; do

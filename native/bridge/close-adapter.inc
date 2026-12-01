@@ -26,6 +26,34 @@ static int presentation_is_full(void) {
   presentation_property("waydroid.anvil_full_ui", token);
   return strlen(token) == 32 && window_nonce(token);
 }
+/* After its task is removed, an app's layers stay in the frame for a moment.
+ * A HWC that learns tasks from layer names then builds a second window for
+ * the task it was just told is gone, and the closed window flashes back. */
+#define CLOSE_RECENT_TICKS 40 /* ~2 s at the 50 ms poll */
+static struct { char package[241]; int task, tick, valid; } close_recent[8];
+static unsigned close_recent_next;
+static void close_remember(const char *package, int task) {
+  if (!package || task <= 0) return;
+  snprintf(close_recent[close_recent_next].package, sizeof(close_recent[0].package), "%s", package);
+  close_recent[close_recent_next].task = task;
+  close_recent[close_recent_next].tick = profile_tick;
+  close_recent[close_recent_next].valid = 1;
+  close_recent_next = (close_recent_next + 1) % 8;
+}
+/* A window of this package is the remains of a close when Android lists no
+ * task for it, or still lists the closed one. Another task ID is a relaunch. */
+static int close_leftover(const char *package) {
+  if (!package) return 0;
+  for (unsigned i = 0; i < 8; ++i) {
+    if (!close_recent[i].valid || strcmp(close_recent[i].package, package)) continue;
+    if (profile_tick - close_recent[i].tick >= CLOSE_RECENT_TICKS) { close_recent[i].valid = 0; continue; }
+    int other = 0;
+    for (int t = 0; t < task_count; ++t)
+      if (!strcmp(tasks[t].package, package) && tasks[t].id != close_recent[i].task) other = 1;
+    if (!other) return 1;
+  }
+  return 0;
+}
 static int close_request_app(struct object *s) {
   if (s && s->app_id) profile_forget_resize(s->app_id);
   if (s && s->full_ui && presentation_property) {
@@ -65,6 +93,8 @@ static int close_request_app(struct object *s) {
   snprintf(r->package, sizeof(r->package), "%s", s->app_id);
   snprintf(r->epoch, sizeof(r->epoch), "%s", close_epoch);
   close_tail = next;
+  s->close_requested = 1;
+  close_remember(s->app_id, id);
   __android_log_print(4, "AnvilDroid", "close task queued id=%d package=%s", id,
                       s->app_id);
   return 1;

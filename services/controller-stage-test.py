@@ -53,6 +53,7 @@ def make_fixture(root):
                  'target/input-diagnostic/scrcpy-server-cancel.jar'):
         write(name, archive.getvalue())
     write('target/native/AnvilDroidUsers.apk', archive.getvalue())
+    write('target/native/AnvilDroidWindowCaption.apk', archive.getvalue())
     for name in ('anvildroid-apps.rc', 'anvildroid-tasks.rc', 'anvildroid-apps.sh', 'anvildroid-tasks.sh',
                  'anvildroid-keymap.rc', 'anvildroid-keymap.sh'):
         write('native/' + name, b'fixture ' + name.encode() + b'\n')

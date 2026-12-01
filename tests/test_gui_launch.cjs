@@ -1910,6 +1910,28 @@ test('image library shows full identities and distinguishes an exact cached offi
  assert.match(html,/Not downloaded/);
 });
 
+test('community images come with the image check, download by id, and ask for an update when too new',async()=>{
+ const calls=[];
+ const {context,element}=gui(async(command,args)=>{if(command==='runtime_controller'){calls.push(args.request);return {status:'Downloading',flavor:'CUSTOM',community:true,custom_name:'LineageOS 24.0 (WayDroid-ATV)',download_bytes:10,received_bytes:1,phase:'Downloading system archive',cache_path:'/cache',free_bytes:1,available_images:[]};}},undefined,'?view=settings');
+ const entry=(id,compatible)=>`{id:'${id}',name:'LineageOS 24.0 <A17>',publisher:'WayDroid-ATV',min_version:'9.9.9',compatible:${compatible},download_bytes:1428818852,system:{sha256:'sys${id}'},vendor:{sha256:'ven'}}`;
+ vm.runInContext(`imageDownloadState={status:'Idle',available_images:[]};renderImageCatalog({status:'Ready',error:null,report:{checked_at:1,architecture:'x86_64',variants:[],community_error:'offline <x>',community:[${entry('atv-ok',true)},${entry('atv-new',false)}]}})`,context);
+ let html=element('available-runtime-images').innerHTML;
+ assert.match(html,/data-download-flavor="atv-ok" title/);
+ assert.match(html,/data-download-flavor="atv-new"[^>]*disabled/);
+ for(const text of ['LineageOS 24.0 &lt;A17&gt;','WayDroid-ATV','Community build','1.33 GiB','Needs AnvilDroid 9.9.9 or newer','Update required'])assert.ok(html.includes(text),text);
+ assert.ok(element('settings-images').innerHTML.includes('Community image list not loaded: offline &lt;x&gt;'));
+ await vm.runInContext("startImageDownload('atv-new')",context);
+ assert.equal(calls.filter(r=>r.op==='image_download').length,0);
+ await vm.runInContext("startImageDownload('atv-ok')",context);
+ assert.deepEqual(JSON.parse(JSON.stringify(calls.find(r=>r.op==='image_download'))),{op:'image_download',flavor:'atv-ok',system_sha256:'sysatv-ok',vendor_sha256:'ven',connections:8});
+ assert.doesNotMatch(element('settings-image-download').innerHTML,/Custom image import/);
+ vm.runInContext("renderImageDownload({status:'Ready',flavor:'CUSTOM',community:true,custom_name:'LineageOS 24.0 (WayDroid-ATV)',cache_path:'/cache',free_bytes:1,image_bytes:5,available_images:[{library_id:'atv-one',flavor:'CUSTOM',custom_name:'LineageOS 24.0 (WayDroid-ATV)',image_bytes:5,images:{system:{filename:'s.zip',sha256:'sysatv-ok'},vendor:{filename:'v.zip',sha256:'ven'}}}]})",context);
+ html=element('available-runtime-images').innerHTML;
+ assert.doesNotMatch(html,/data-download-flavor="atv-ok"/);
+ assert.match(html,/<td>WayDroid-ATV<\/td>/);
+ assert.match(html,/data-image-use="atv-one"/);
+});
+
 test('launch toast replaces previous notice, dismisses automatically and does not occupy the app banner',()=>{
  const {context,element}=gui(async()=>undefined,undefined,'?view=settings');
  const timers=[];const cancelled=[];

@@ -87,6 +87,13 @@ The **Android images** tab lists the images you can create devices from.
 
 - **Official images:** download the Waydroid VANILLA image (no Google apps) or
   GAPPS (with Google Play). Downloads are verified before use.
+- **Community images:** newer Android versions built by WayDroid-ATV
+  (LineageOS 23.2 / Android 16 and LineageOS 24.0 / Android 17), with or
+  without Google apps. They are not published by Waydroid. AnvilDroid reads
+  the list of builds it was tested with from its GitHub repository when you
+  check for images, and verifies each download against the checksum in that
+  list. An image marked **Update required** needs a newer AnvilDroid; update
+  the app in **About** first.
 - **Import custom image…:** use your own `system.img` and `vendor.img` from a
   folder, a ZIP file or a URL. When a release publishes the two separately,
   tick **System and vendor are separate downloads** and paste both URLs; each

@@ -83,17 +83,28 @@ publish_task_snapshot || exit 11
                     '  taskId=12: com.android.settings/.Settings bounds=[609,134][1374,1055] userId=0\n')
         with tempfile.TemporaryDirectory() as directory:
             pathlib.Path(directory, 'tasks').write_text(snapshot)
-            script = 'getprop() { echo "$SDK"; }; cmd() { echo "$*"; };\n' + functions
-            for sdk, expected in [('36', 'activity task resize 12 609 134 1889 854'),
-                                  ('33', 'activity task resize 12 0 0 1280 720')]:
+            script = ('getprop() { case "$1" in waydroid.display_width) echo "$DISPLAY_W";; '
+                      'waydroid.display_height) echo "$DISPLAY_H";; *) echo "$SDK";; esac; }; '
+                      'cmd() { echo "$*"; };\n' + functions)
+            for sdk, display, expected in [
+                    ('36', ('1984', '1280'), 'activity task resize 12 609 134 1889 854'),
+                    ('33', ('1984', '1280'), 'activity task resize 12 0 0 1280 720'),
+                    # A task that would pass the display edge slides back just far enough.
+                    ('37', ('1800', '1280'), 'activity task resize 12 520 134 1800 854'),
+                    ('37', ('1984', '800'), 'activity task resize 12 609 80 1889 800'),
+                    ('37', ('1000', '600'), 'activity task resize 12 0 0 1280 720'),
+                    # Unknown display size: keep the origin, as before.
+                    ('37', ('', ''), 'activity task resize 12 609 134 1889 854')]:
                 result = subprocess.run(['sh', '-c', script + '\nresize_app_task 12 1280 720'],
-                                        cwd=directory, env={'PATH': '/usr/bin:/bin', 'SDK': sdk},
+                                        cwd=directory, env={'PATH': '/usr/bin:/bin', 'SDK': sdk,
+                                                            'DISPLAY_W': display[0], 'DISPLAY_H': display[1]},
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), expected)
             # Never apply another task's coordinates or guessed (0,0) bounds.
             result = subprocess.run(['sh', '-c', script + '\nresize_app_task 99 1280 720'],
-                                    cwd=directory, env={'PATH': '/usr/bin:/bin', 'SDK': '36'},
+                                    cwd=directory, env={'PATH': '/usr/bin:/bin', 'SDK': '36',
+                                                        'DISPLAY_W': '1984', 'DISPLAY_H': '1280'},
                                     capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(result.stdout, '')

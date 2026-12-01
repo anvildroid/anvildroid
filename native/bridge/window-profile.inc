@@ -52,6 +52,11 @@ static void profile_note_resize(const char *package, int task) {
         n->maximized=s->csd->maximized;
         n->restore_width=s->csd->restore_width;
         n->restore_height=s->csd->restore_height;
+        /* The frame may still hold the size the task opened with; a window
+         * recreated after this resize must come back at the size asked for. */
+        if(!n->maximized&&s->resize.width>0&&s->resize.height>0) {
+          n->restore_width=s->resize.width;n->restore_height=s->resize.height;
+        }
         n->max_width=s->csd->max_width;
         n->max_height=s->csd->max_height;
         break;

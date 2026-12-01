@@ -62,9 +62,19 @@ class Images(unittest.TestCase):
 
     def test_unknown_sdk_rejected(self):
         with tempfile.TemporaryDirectory() as d:
-            root = Path(d); self.image(root, 37)
-            with self.assertRaisesRegex(RuntimeError, 'SDK 33-36'):
+            root = Path(d); self.image(root, 38)
+            with self.assertRaisesRegex(RuntimeError, 'SDK 33-37'):
                 nv.image_mounts(root, native_composer=True)
+
+    def test_android17_keeps_its_native_composer(self):
+        # Checked live on LineageOS 24.0: ANGLE on Venus, app windows shown.
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); self.image(root, 37)
+            mounts = nv.image_mounts(root, native_composer=True)
+            self.assertTrue(mounts)
+            self.assertFalse(any(str(target).endswith('hw/hwcomposer.waydroid.so') for _, target in mounts))
+            with self.assertRaisesRegex(RuntimeError, 'native Waydroid composer'):
+                nv.image_mounts(root)
 
     def test_mesa_only_image_missing_angle_targets_are_explicit(self):
         with tempfile.TemporaryDirectory() as d:

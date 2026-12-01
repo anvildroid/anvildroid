@@ -52,6 +52,7 @@ class PortablePackagingTest(unittest.TestCase):
             self.write('target/native/' + name, elf)
         self.write('target/native/overlay-key.p12', b'fixture key')
         self.write('target/native/AnvilDroidUsers.apk', b'PK\x03\x04fixture overlay')
+        self.write('target/native/AnvilDroidWindowCaption.apk', b'PK\x03\x04fixture overlay')
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, 'w') as z: z.writestr('classes.dex', b'dex\nfixture')
         for name in ('target/ime/AnvilDroidIme.apk', 'target/shutdown/anvildroid-shutdown.jar',

@@ -2514,7 +2514,8 @@ function renderImageCatalog(state) {
   if (state.report) {
     const report = state.report;
     message += `<p class="hint">${state.status === 'Ready' ? 'Checked' : 'Previous result (not current)'}: ${escapeHtml(new Date(report.checked_at * 1000).toLocaleString())} · ${escapeHtml(report.architecture)}</p>`;
-    message += `<p class="hint">${report.variants.length} official image pair(s) found. Download actions are available in Available images above.</p>`;
+    message += `<p class="hint">${report.variants.length} official image pair(s) and ${(report.community || []).length} community image(s) found. Download actions are available in Available images above.</p>`;
+    if (report.community_error) message += `<p class="runtime-feedback warning">Community image list not loaded: ${escapeHtml(report.community_error)}. Check again later.</p>`;
   }
   panel.innerHTML = message || '<p class="hint">No online check performed.</p>';
   renderAvailableImages();
@@ -2551,11 +2552,12 @@ function renderImageDownload(state) {
   const wasActive = ['Downloading', 'Verifying', 'Cancelling'].includes(imageDownloadState?.status) && imageDownloadState?.id === state.id;
   imageDownloadState = state;
   const imageLabel = state.flavor === 'CUSTOM' ? (state.custom_name || 'Custom image') : 'Waydroid ' + state.flavor;
-  const speed = downloadSpeed('image', state.status === 'Downloading' && state.flavor !== 'CUSTOM' ? Number(state.received_bytes) : NaN);
+  const imported = state.flavor === 'CUSTOM' && !state.community;
+  const speed = downloadSpeed('image', state.status === 'Downloading' && !imported ? Number(state.received_bytes) : NaN);
   if (['Downloading', 'Verifying', 'Cancelling'].includes(state.status)) {
     const total = Number(state.download_bytes) || 0, received = Math.max(0, Number(state.received_bytes) || 0);
     showProgressToast('image-download', {
-      title: `${state.flavor === 'CUSTOM' ? 'Importing' : 'Downloading'} ${imageLabel}`,
+      title: `${imported ? 'Importing' : 'Downloading'} ${imageLabel}`,
       detail: `${state.phase || state.status}${total > 0 ? ` · ${(received / 1024**3).toFixed(2)} / ${(total / 1024**3).toFixed(2)} GiB` : ''}${speed ? ' · ' + speed : ''}`,
       percent: total > 0 ? received / total * 100 : null,
       cancel: state.can_cancel && state.status !== 'Cancelling' ? cancelImageDownload : null,
@@ -2574,12 +2576,12 @@ function renderImageDownload(state) {
   const panel = document.getElementById('settings-image-download');
   let message = `<p class="hint">Image cache: ${escapeHtml(state.cache_path)} · ${gib(state.free_bytes)} GiB free</p>`;
   if (state.status !== 'Idle') {
-    message += `<p><strong>${escapeHtml(state.flavor)} · ${state.status === 'Ready' ? 'Ready' : escapeHtml(state.status)}</strong></p>`;
+    message += `<p><strong>${escapeHtml(state.community ? imageLabel : state.flavor)} · ${state.status === 'Ready' ? 'Ready' : escapeHtml(state.status)}</strong></p>`;
     if (imageDownloadActive()) message += `<p>${escapeHtml(state.phase)}</p>${progress}<p class="hint">${percent}${gib(state.received_bytes)} / ${gib(state.download_bytes)} GiB downloaded${speed ? ' · ' + speed : ''}</p>`;
     if (state.status === 'Ready') message += `<p class="setup-ready">System and vendor archives downloaded and SHA-256 verified.</p><p class="hint">Unpacked images: ${gib(state.image_bytes)} GiB, plus device data and preparation space. Create a device from it; images are prepared and Android starts automatically. New compatible devices enable ARM translation during preparation.</p>`;
     if (state.error) message += `<p class="runtime-feedback ${state.status === 'Failed' ? 'error' : 'warning'}">${escapeHtml(state.error)}</p><p class="hint">Completed archives stay cached. Download again to verify and reuse them; partial files are removed.</p>`;
   }
-  if (state.flavor === 'CUSTOM') {
+  if (imported) {
     message = `<p><strong>Custom image import · ${escapeHtml(state.status)}</strong></p><p>${escapeHtml(state.error || state.phase || '')}</p>`;
     if (imageDownloadActive()) message += `${progress}<p class="hint">${percent}${gib(received)} GiB processed</p>`;
     if (state.status === 'Ready') message += '<p class="hint">Local ZIP inspected and SHA-256 recorded, not official source verification. Create a device from it; images are prepared and Android starts automatically.</p>';
@@ -2646,17 +2648,25 @@ function renderAvailableImages() {
   const officialRows = official.filter(variant => !images.some(item => item.flavor === variant.flavor &&
     item.images?.system?.sha256 === variant.system.sha256 && item.images?.vendor?.sha256 === variant.vendor.sha256))
     .map(variant => ({official: variant, flavor: variant.flavor, image_bytes: variant.download_bytes}));
-  if (!images.length && !officialRows.length) { panel.innerHTML = '<p class="hint">No images yet. Import a ZIP/folder or check official images below.</p>'; return; }
+  // Community builds come from the project's own list, read with the official check.
+  const community = imageCatalogState?.report?.community || [];
+  const communityOf = item => community.find(entry => item.images?.system?.sha256 === entry.system.sha256 && item.images?.vendor?.sha256 === entry.vendor.sha256);
+  const communityRows = community.filter(entry => !images.some(item => communityOf(item) === entry)).map(entry => ({community: entry}));
+  if (!images.length && !officialRows.length && !communityRows.length) { panel.innerHTML = '<p class="hint">No images yet. Import a ZIP/folder or check official images below.</p>'; return; }
   const busy = controllerMutation;
   const target = runtimeRecord(selectedRuntimeId);
   const canReinstall = target && ['Allocated', 'Prepared', 'Stopped', 'Error'].includes(target.state) && (target.id !== 'default' || target.managed);
-  panel.innerHTML = `<div class="runtime-table-scroll"><table class="runtime-table image-catalog-table"><thead><tr><th>Image</th><th>Source</th><th>Size</th><th>Actions</th></tr></thead><tbody>${images.concat(officialRows).map(item => {
+  panel.innerHTML = `<div class="runtime-table-scroll"><table class="runtime-table image-catalog-table"><thead><tr><th>Image</th><th>Source</th><th>Size</th><th>Actions</th></tr></thead><tbody>${images.concat(officialRows, communityRows).map(item => {
+    if (item.community) {
+      const entry = item.community;
+      return `<tr class="image-not-cached"><td><strong>${escapeHtml(entry.name)}</strong><br><span class="hint">${entry.compatible ? 'Community build, not from Waydroid. Tested with AnvilDroid.' : `Needs AnvilDroid ${escapeHtml(entry.min_version)} or newer. Update the app in About.`}</span></td><td>${escapeHtml(entry.publisher)}<br><span class="hint">${entry.compatible ? 'Not downloaded' : 'Update required'}</span></td><td>${(entry.download_bytes / 1024**3).toFixed(2)} GiB</td><td>${imageActionButton('Download ' + entry.name, `data-download-flavor="${escapeHtml(entry.id)}"`, 'download', busy || imageDownloadBusy || imageDownloadActive() || !entry.compatible, true)}</td></tr>`;
+    }
     if (item.official) {
       const variant = item.official;
       return `<tr class="image-not-cached"><td><strong>Waydroid ${escapeHtml(variant.flavor)}</strong><br><span class="hint">${escapeHtml(variant.system.version)} · ${escapeHtml(imageCatalogState.report.architecture)}</span></td><td>Official<br><span class="hint">Not downloaded</span></td><td>${(variant.download_bytes / 1024**3).toFixed(2)} GiB</td><td>${imageActionButton('Download Waydroid ' + variant.flavor, `data-download-flavor="${escapeHtml(variant.flavor)}"`, 'download', busy || imageDownloadBusy || imageDownloadActive() || !variant.matching_versions, true)}</td></tr>`;
     }
     const label = item.flavor === 'CUSTOM' ? (item.custom_name || 'Custom image ' + item.library_id.slice(0, 8)) : 'Waydroid ' + item.flavor;
-    return `<tr><td><strong>${escapeHtml(label)}</strong><details><summary>Image details</summary>${['system', 'vendor'].map(kind => `<p class="hint">${kind}: ${escapeHtml(item.images[kind].filename)}<br>SHA-256: <code>${escapeHtml(item.images[kind].sha256)}</code></p>`).join('')}</details></td><td>${item.flavor === 'CUSTOM' ? 'Imported' : 'Official'}</td><td>${(item.image_bytes / 1024**3).toFixed(2)} GiB</td><td><div class="runtime-actions">${imageActionButton('Create device · ' + label, `data-image-use="${escapeHtml(item.library_id)}"`, 'create', busy, true)}${imageActionButton(canReinstall ? 'Reinstall ' + target.name + ' · ' + label : 'Select a stopped device to reinstall', `data-image-reinstall="${escapeHtml(item.library_id)}"`, 'reinstall', busy || !canReinstall)}${item.flavor === 'CUSTOM' ? imageActionButton('Rename · ' + label, `data-image-rename="${escapeHtml(item.library_id)}"`, 'rename', busy) : ''}${imageActionButton('Delete · ' + label, `data-image-delete="${escapeHtml(item.library_id)}"`, 'delete', busy || imageDownloadBusy || imageDownloadActive())}</div></td></tr>`;
+    return `<tr><td><strong>${escapeHtml(label)}</strong><details><summary>Image details</summary>${['system', 'vendor'].map(kind => `<p class="hint">${kind}: ${escapeHtml(item.images[kind].filename)}<br>SHA-256: <code>${escapeHtml(item.images[kind].sha256)}</code></p>`).join('')}</details></td><td>${item.flavor !== 'CUSTOM' ? 'Official' : communityOf(item) ? escapeHtml(communityOf(item).publisher) : 'Imported'}</td><td>${(item.image_bytes / 1024**3).toFixed(2)} GiB</td><td><div class="runtime-actions">${imageActionButton('Create device · ' + label, `data-image-use="${escapeHtml(item.library_id)}"`, 'create', busy, true)}${imageActionButton(canReinstall ? 'Reinstall ' + target.name + ' · ' + label : 'Select a stopped device to reinstall', `data-image-reinstall="${escapeHtml(item.library_id)}"`, 'reinstall', busy || !canReinstall)}${item.flavor === 'CUSTOM' ? imageActionButton('Rename · ' + label, `data-image-rename="${escapeHtml(item.library_id)}"`, 'rename', busy) : ''}${imageActionButton('Delete · ' + label, `data-image-delete="${escapeHtml(item.library_id)}"`, 'delete', busy || imageDownloadBusy || imageDownloadActive())}</div></td></tr>`;
   }).join('')}</tbody></table></div>`;
 }
 // Deleting an image only frees its downloaded archives; devices set up from
@@ -3053,12 +3063,13 @@ document.getElementById('image-download-connections').addEventListener('change',
 });
 async function startImageDownload(flavor) {
   if (runtimeBatchBusy || imageDownloadBusy || imageDownloadActive() || imageCatalogState?.status !== 'Ready') return;
-  const variant = imageCatalogState.report.variants.find(item => item.flavor === flavor);
-  if (!variant?.matching_versions) return;
+  const pinned = (imageCatalogState.report.community || []).find(item => item.id === flavor);
+  const variant = pinned || imageCatalogState.report.variants.find(item => item.flavor === flavor);
+  if (pinned ? !pinned.compatible : !variant?.matching_versions) return;
   imageDownloadBusy = true;
   imageDownloadEpoch++;
   renderImageCatalog(imageCatalogState);
-  document.getElementById('settings-image-download').textContent = `Starting ${flavor} download…`;
+  document.getElementById('settings-image-download').textContent = `Starting ${pinned ? pinned.name : flavor} download…`;
   try {
     renderImageDownload(await controllerRequest({op:'image_download', flavor, system_sha256:variant.system.sha256, vendor_sha256:variant.vendor.sha256, connections:imageDownloadConnections()}));
   } catch (error) {

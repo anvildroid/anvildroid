@@ -264,11 +264,11 @@ def image_mounts(root, *, native_composer=False, allow_missing_angle=False):
     build = (root / 'system/build.prop').read_text()
     match = re.search(r'^ro.build.version.sdk=(\d+)\s*$', build, re.M)
     sdk = int(match[1]) if match else None
-    if sdk not in (33, 34, 35, 36):
-        raise RuntimeError('NVIDIA Venus supports Waydroid SDK 33-36 images')
+    if sdk not in (33, 34, 35, 36, 37):
+        raise RuntimeError('NVIDIA Venus supports Waydroid SDK 33-37 images')
     if sdk != 33:
         if not native_composer:
-            raise RuntimeError('NVIDIA on SDK 34-36 requires the verified native Waydroid composer')
+            raise RuntimeError('NVIDIA on SDK 34-37 requires the verified native Waydroid composer')
         sf = (root / 'system/bin/surfaceflinger').read_bytes()
         composer = (root / 'vendor/lib64/hw/hwcomposer.waydroid.so').read_bytes()
         if (b'vendor.waydroid.display@1.0' not in sf or not all(token in composer for token in (

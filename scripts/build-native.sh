@@ -41,3 +41,8 @@ aapt package -f -M native/clone-overlay/AndroidManifest.xml -S native/clone-over
   -I "$out/framework-res.apk" -F "$out/clone-overlay-unsigned.apk"
 apksigner sign --ks "$out/overlay-key.p12" --ks-pass pass:anvildroid \
   --out "$out/AnvilDroidUsers.apk" "$out/clone-overlay-unsigned.apk"
+# Removes Android 17's own freeform caption; the worker installs it for SDK 37+ only.
+aapt package -f -M native/window-caption-overlay/AndroidManifest.xml -S native/window-caption-overlay/res \
+  -I "$out/framework-res.apk" -F "$out/window-caption-overlay-unsigned.apk"
+apksigner sign --ks "$out/overlay-key.p12" --ks-pass pass:anvildroid \
+  --out "$out/AnvilDroidWindowCaption.apk" "$out/window-caption-overlay-unsigned.apk"
