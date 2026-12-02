@@ -65,6 +65,19 @@ class Integration(unittest.TestCase):
                 self.assertEqual(x11.preflight(root, True), ({}, 'verified'))
                 verify.assert_called_once_with(x11.INSTALL)
 
+    def test_android17_is_admitted_and_newer_sdks_are_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'support').mkdir()
+            path = root / 'support/compatibility.json'
+            report = dict(sdk=37, flavor='CUSTOM', desktop_bridge='anvildroid', app_window_contract='waydroid-hidl')
+            path.write_text(json.dumps(report))
+            with patch.object(x11, 'load_payload', return_value=({}, 'verified')):
+                self.assertEqual(x11.preflight(root, False), ({}, 'verified'))
+                path.write_text(json.dumps(dict(report, sdk=38)))
+                with self.assertRaisesRegex(RuntimeError, 'supports SDK 33-37; this image uses SDK 38'):
+                    x11.preflight(root, False)
+
     def test_sdk36_mesa_uses_verified_app_composer(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

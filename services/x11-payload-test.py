@@ -16,7 +16,7 @@ def main():
     checks = []
     with tempfile.TemporaryDirectory(prefix='anvil-x11-payload-') as temporary:
         root = Path(temporary)
-        manifest = dict(format=3, backend='native-x11', experimental=True, android_sdks=[33, 34, 35, 36],
+        manifest = dict(format=3, backend='native-x11', experimental=True, android_sdks=[33, 34, 35, 36, 37],
             surface_protocol=1,
             capabilities=['app-windows', 'shared-bridge', 'wayland-surface-tree'], files={})
         for name in x11.PAYLOAD_FILES:
@@ -52,8 +52,8 @@ def main():
         file.unlink();os.mkfifo(file)
         reject('special-file-component')
         file.unlink();file.write_bytes(original)
-        manifest['android_sdks'] = [33, 34, 35, 36, 37];write();reject('wrong-android-abi')
-        manifest['android_sdks'] = [33, 34, 35, 36];manifest['surface_protocol'] = 2;write();reject('wrong-surface-protocol')
+        manifest['android_sdks'] = [33, 34, 35, 36];write();reject('wrong-android-abi')
+        manifest['android_sdks'] = [33, 34, 35, 36, 37];manifest['surface_protocol'] = 2;write();reject('wrong-surface-protocol')
         manifest['surface_protocol'] = 1;manifest['files']['../../outside'] = '0'*64
         write();reject('unknown-or-traversal-component')
         del manifest['files']['../../outside'];write()

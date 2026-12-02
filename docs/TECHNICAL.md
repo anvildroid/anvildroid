@@ -223,7 +223,7 @@ creates the release. `workflow_dispatch` validates packages without publishing.
   on Xorg and the Wayland backend on Wayland. Weston, the legacy X11 backend and
   headless mode are no longer supported; saved settings migrate automatically.
   Starting Android requires a graphical session; preparing images does not.
-- Native X11 supports SDK 33-36 images that expose Waydroid's per-app composer
+- Native X11 supports SDK 33-37 images that expose Waydroid's per-app composer
   with Mesa guest rendering (NVIDIA/Venus guest rendering needs SDK 33). See
   [native X11 requirements](../native/x11/README.md).
 - LXC, Binder/BinderFS, namespaces and cgroups. Waydroid is optional: managed

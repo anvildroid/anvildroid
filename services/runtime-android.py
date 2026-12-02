@@ -395,7 +395,7 @@ class AndroidBackend:
     def preflight_x11(self, identifier, nvidia_rendering):
         instance = self.instance(identifier)
         report = json.loads((instance / 'support/compatibility.json').read_text())
-        if (not nvidia_rendering and report.get('sdk') in (33, 34, 35, 36)
+        if (not nvidia_rendering and report.get('sdk') in (33, 34, 35, 36, 37)
                 and 'app_window_contract' not in report):
             result = subprocess.run(['unshare', '--mount', '--propagation', 'private', '--fork', '--kill-child',
                 sys.executable, str(Path(__file__).with_name('runtime-provision.py')), str(instance), '--window-contract'],
