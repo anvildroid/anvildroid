@@ -2694,14 +2694,15 @@ function renderAvailableImages() {
   // Community builds come from the project's own list, read with the official check.
   const community = imageCatalogState?.report?.community || [];
   const communityOf = item => community.find(entry => item.images?.system?.sha256 === entry.system.sha256 && item.images?.vendor?.sha256 === entry.vendor.sha256);
-  const communityRows = community.filter(entry => !images.some(item => communityOf(item) === entry)).map(entry => ({community: entry}));
+  const communityRows = community.filter(entry => !images.some(item => communityOf(item) === entry)).map(entry => ({communityEntry: entry}));
   if (!images.length && !officialRows.length && !communityRows.length) { panel.innerHTML = '<p class="hint">No images yet. Import a ZIP/folder or check official images below.</p>'; return; }
   const busy = controllerMutation;
   const target = runtimeRecord(selectedRuntimeId);
   const canReinstall = target && ['Allocated', 'Prepared', 'Stopped', 'Error'].includes(target.state) && (target.id !== 'default' || target.managed);
   panel.innerHTML = `<div class="runtime-table-scroll"><table class="runtime-table image-catalog-table"><thead><tr><th>Image</th><th>Source</th><th>Size</th><th>Actions</th></tr></thead><tbody>${images.concat(officialRows, communityRows).map(item => {
-    if (item.community) {
-      const entry = item.community;
+    // Not item.community: a downloaded community image carries that as a flag.
+    if (item.communityEntry) {
+      const entry = item.communityEntry;
       return `<tr class="image-not-cached"><td><strong>${escapeHtml(entry.name)}</strong><br><span class="hint">${entry.compatible ? 'Community build, not from Waydroid. Tested with AnvilDroid.' : `Needs AnvilDroid ${escapeHtml(entry.min_version)} or newer. Update the app in About.`}</span></td><td>${escapeHtml(entry.publisher)}<br><span class="hint">${entry.compatible ? 'Not downloaded' : 'Update required'}</span></td><td>${(entry.download_bytes / 1024**3).toFixed(2)} GiB</td><td><div class="runtime-actions">${imageActionButton('Download ' + entry.name, `data-download-flavor="${escapeHtml(entry.id)}"`, 'download', busy || imageDownloadBusy || imageDownloadActive() || !entry.compatible, true)}${imageLinksButton(entry.id, entry.name)}</div></td></tr>`;
     }
     if (item.official) {

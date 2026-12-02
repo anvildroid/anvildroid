@@ -97,7 +97,7 @@ The release binaries and the controller expect a regular Linux layout:
 
 After a release, the `nixos` job of `.github/workflows/release.yml` runs
 `scripts/update-nix-sources.py`, builds the package, the module and the VM
-test, and opens a pull request into `main` with the new pin. By hand:
+test, and commits the new pin to `main` once they pass. By hand:
 
 ```bash
 python3 scripts/update-nix-sources.py 0.1.15

@@ -1952,7 +1952,7 @@ test('community images come with the image check, download by id, and ask for an
  await vm.runInContext("startImageDownload('atv-ok')",context);
  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(r=>r.op==='image_download'))),{op:'image_download',flavor:'atv-ok',system_sha256:'sysatv-ok',vendor_sha256:'ven',connections:8});
  assert.doesNotMatch(element('settings-image-download').innerHTML,/Custom image import/);
- vm.runInContext("renderImageDownload({status:'Ready',flavor:'CUSTOM',community:true,custom_name:'LineageOS 24.0 (WayDroid-ATV)',cache_path:'/cache',free_bytes:1,image_bytes:5,available_images:[{library_id:'atv-one',flavor:'CUSTOM',custom_name:'LineageOS 24.0 (WayDroid-ATV)',image_bytes:5,images:{system:{filename:'s.zip',sha256:'sysatv-ok'},vendor:{filename:'v.zip',sha256:'ven'}}}]})",context);
+ vm.runInContext("renderImageDownload({status:'Ready',flavor:'CUSTOM',community:true,custom_name:'LineageOS 24.0 (WayDroid-ATV)',cache_path:'/cache',free_bytes:1,image_bytes:5,available_images:[{library_id:'atv-one',flavor:'CUSTOM',community:true,custom_name:'LineageOS 24.0 (WayDroid-ATV)',image_bytes:5,images:{system:{filename:'s.zip',sha256:'sysatv-ok'},vendor:{filename:'v.zip',sha256:'ven'}}}]})",context);
  html=element('available-runtime-images').innerHTML;
  assert.doesNotMatch(html,/data-download-flavor="atv-ok"/);
  assert.match(html,/<td>WayDroid-ATV<\/td>/);
