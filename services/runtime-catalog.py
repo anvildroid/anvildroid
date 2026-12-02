@@ -27,7 +27,7 @@ MAX_METADATA = 2 * 1024 * 1024
 COMMUNITY_URL = 'https://raw.githubusercontent.com/anvildroid/anvildroid/main/catalog/images.json'
 COMMUNITY_SCHEMA = 1
 # Must equal the workspace version in Cargo.toml (tests/test_runtime_catalog.py checks).
-VERSION = '0.1.16'
+VERSION = '0.2.1'
 RELEASE_FILE = re.compile(r'https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9_.-]+/([A-Za-z0-9_.+-]+\.zip)')
 
 

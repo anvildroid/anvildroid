@@ -157,7 +157,7 @@ class CatalogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'image-catalog.json'
             self.assertIsNone(catalog.Catalog(path).request(False)['report'])
-            fetch = lambda channel: self.community(min_version='0.2.0') if channel == 'COMMUNITY' else payload(channel)
+            fetch = lambda channel: self.community(min_version='99.0.0') if channel == 'COMMUNITY' else payload(channel)
             first = catalog.Catalog(path)
             with patch.object(catalog.platform, 'machine', return_value='x86_64'), patch.object(catalog, 'fetch', side_effect=fetch):
                 first.check()
@@ -167,7 +167,7 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual((shown['status'], shown['report']['variants']), ('Idle', first.state['report']['variants']))
                 self.assertFalse(shown['report']['community'][0]['compatible'])
                 # After an app update the same stored list is judged again.
-                with patch.object(catalog, 'VERSION', '0.2.0'):
+                with patch.object(catalog, 'VERSION', '99.0.0'):
                     self.assertTrue(catalog.Catalog(path).request(False)['report']['community'][0]['compatible'])
                 # A download still needs a current check.
                 with self.assertRaisesRegex(RuntimeError, 'Check official images again'):
