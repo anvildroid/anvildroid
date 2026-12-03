@@ -16,7 +16,7 @@ FILES = {
 
 def stage():
     data = {name: (ROOT / path).read_bytes() for name, path in FILES.items()}
-    manifest = dict(format=3, backend='native-x11', experimental=True, android_sdks=[33, 34, 35, 36],
+    manifest = dict(format=3, backend='native-x11', experimental=True, android_sdks=[33, 34, 35, 36, 37],
         surface_protocol=1,
         capabilities=['app-windows', 'shared-bridge', 'wayland-surface-tree'],
         files={name: hashlib.sha256(content).hexdigest() for name, content in sorted(data.items())})

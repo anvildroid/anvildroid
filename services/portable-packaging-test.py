@@ -77,7 +77,7 @@ class PortablePackagingTest(unittest.TestCase):
 
     def manifest(self, directory=None):
         directory = directory or self.payload
-        value = dict(format=3, backend='native-x11', experimental=True, android_sdks=[33,34,35,36],
+        value = dict(format=3, backend='native-x11', experimental=True, android_sdks=[33,34,35,36,37],
                      surface_protocol=1, capabilities=['app-windows','shared-bridge','wayland-surface-tree'],
                      files={name:hashlib.sha256((directory/name).read_bytes()).hexdigest()
                             for name in ('anvildroid-x11-host','runtime-x11.py','source-manifest.json')})

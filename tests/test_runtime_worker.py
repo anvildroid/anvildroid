@@ -177,6 +177,17 @@ class WorkerPermissions(unittest.TestCase):
         self.assertEqual(bounds(before,after,'com.android.deskclock','{"normal_content":{"width":"1; reboot","height":9}}'),(84,278,141,726,845))
         self.assertEqual(bounds(before,after,'com.android.deskclock','not json'),(84,278,141,726,845))
 
+    def test_start_loads_the_xfrm_module_android17_netd_needs(self):
+        # Without it netd exits and init restarts zygote forever; a missing module is not an error.
+        with patch.object(worker.shutil, 'which', return_value='/sbin/modprobe'), \
+             patch.object(Path, 'read_text', return_value='nodev\tbinder\n 1 2 0:1 / /dev/binderfs rw - binder binder rw\n'), \
+             patch.object(worker.subprocess, 'run') as run:
+            run.return_value.returncode = 1
+            run.return_value.stderr = run.return_value.stdout = ''
+            worker.ensure_binder_filesystem()
+            self.assertEqual([call.args[0] for call in run.call_args_list[:2]],
+                             [['modprobe', 'xfrm_user'], ['modprobe', 'binder_linux']])
+
     def test_binder_filesystem_reports_kernel_support(self):
         with patch.object(worker.shutil, 'which', return_value=None), \
              patch.object(Path, 'read_text', return_value='nodev\tbinder\n'), \

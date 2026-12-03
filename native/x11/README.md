@@ -183,7 +183,7 @@ never terminates the endpoint. Worker Stop still flushes Android before graphics
 teardown. The old single-framebuffer HAL/input companion and duplicate X11 CSD
 implementation have been removed from the production payload and source tree.
 
-Runtime admission accepts SDK 33-36 when both SurfaceFlinger and the composer
+Runtime admission accepts SDK 33-37 when both SurfaceFlinger and the composer
 expose Waydroid's per-app HIDL contract. Mesa guest rendering uses that image's
 composer. The pinned NVIDIA/Venus guest renderer still requires SDK 33; newer
 NVIDIA guest ABIs are rejected before boot. SDK 36 with AMD rendering remains

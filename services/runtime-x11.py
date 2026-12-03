@@ -51,7 +51,7 @@ def load_payload(directory, *, trusted_owner=0):
     if not isinstance(manifest, dict) or not isinstance(manifest.get('files'), dict):
         raise RuntimeError('Invalid native X11 payload manifest structure')
     if (manifest.get('format') != 3 or manifest.get('backend') != 'native-x11' or
-            manifest.get('experimental') is not True or manifest.get('android_sdks') != [33, 34, 35, 36] or
+            manifest.get('experimental') is not True or manifest.get('android_sdks') != [33, 34, 35, 36, 37] or
             manifest.get('surface_protocol') != 1 or
             set(manifest.get('files', {})) != PAYLOAD_FILES or
             manifest.get('capabilities') != ['app-windows', 'shared-bridge', 'wayland-surface-tree']):
@@ -91,8 +91,8 @@ def resolve_backend(config, x11_desktop):
 def preflight(instance, nvidia_rendering, *, defer_contract=False):
     report = json.loads((instance / 'support/compatibility.json').read_text())
     sdk = report.get('sdk')
-    if sdk not in (33, 34, 35, 36):
-        raise RuntimeError(f"Native X11 supports SDK 33-36; this image uses SDK {sdk}")
+    if sdk not in (33, 34, 35, 36, 37):
+        raise RuntimeError(f"Native X11 supports SDK 33-37; this image uses SDK {sdk}")
     if nvidia_rendering and sdk != 33 and (report.get('app_window_contract') != 'waydroid-hidl'
             or report.get('desktop_bridge') != 'anvildroid'):
         raise RuntimeError(f'Native X11 NVIDIA/Venus requires the Waydroid per-app composer and desktop bridge on SDK {sdk}')
