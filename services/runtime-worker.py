@@ -304,6 +304,10 @@ def host_control_mounts():
 def ensure_binder_filesystem():
     """Load Binder and mount BinderFS when the controller came from systemd."""
     if shutil.which('modprobe'):
+        # Android 17's netd exits when it cannot open an XFRM netlink socket,
+        # and init then restarts zygote forever. The container cannot load the
+        # module itself; a kernel with XFRM built in needs nothing.
+        subprocess.run(['modprobe', 'xfrm_user'], capture_output=True, text=True)
         result = subprocess.run(['modprobe', 'binder_linux'], capture_output=True, text=True)
         if result.returncode and 'binder' not in Path('/proc/filesystems').read_text(errors='replace'):
             detail = (result.stderr or result.stdout).strip()[-300:]
