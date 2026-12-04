@@ -18,8 +18,8 @@
         "center": true,
         "minWidth": 900,
         "minHeight": 600,
-        "transparent": true,
-        "backgroundColor": "#00000000"
+        "transparent": false,
+        "backgroundColor": "#091321"
       }
     ]
   },

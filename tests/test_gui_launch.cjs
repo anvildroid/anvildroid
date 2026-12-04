@@ -1937,6 +1937,34 @@ test('a saved image list is shown at once and re-checked before a download start
  assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(r=>['image_catalog','image_download'].includes(r.op)))),[{op:'image_catalog',refresh:true},{op:'image_download',flavor:'GAPPS',system_sha256:'new',vendor_sha256:'ven',connections:8}]);
 });
 
+test('Get started downloads on a new install: it checks the image sources first',async()=>{
+ const calls=[];let polls=0;
+ const report="{checked_at:1,architecture:'x86_64',community:[],variants:[{flavor:'GAPPS',download_bytes:5,matching_versions:true,system:{version:'20.0',sha256:'g'},vendor:{version:'20.0',sha256:'ven'}},{flavor:'VANILLA',download_bytes:5,matching_versions:true,system:{version:'20.0',sha256:'van'},vendor:{version:'20.0',sha256:'ven'}}]}";
+ const {context}=gui(async(command,args)=>{if(command!=='runtime_controller')return;calls.push(args.request);
+  if(args.request.op==='image_catalog')return vm.runInContext(args.request.refresh||polls++<1?"({status:'Checking',error:null,report:null})":`({status:'Ready',error:null,report:${report}})`,context);
+  if(args.request.op==='image_download')return {status:'Downloading',flavor:'VANILLA',download_bytes:5,received_bytes:1,phase:'Downloading system archive',cache_path:'/cache',free_bytes:1,available_images:[]};});
+ await tick();
+ context.setTimeout=(callback,delay)=>setTimeout(callback,Math.min(delay,5));
+ vm.runInContext("toasts=[];showAppToast=(message,kind)=>{toasts.push(kind+': '+message);};imageDownloadState={status:'Idle',available_images:[]};imageCatalogState={status:'Idle',error:null,report:null}",context);
+ calls.length=0;
+ await vm.runInContext("runQuickStart('download')",context);
+ const sent=JSON.parse(JSON.stringify(calls.filter(r=>['image_catalog','image_download'].includes(r.op))));
+ assert.deepEqual(sent[0],{op:'image_catalog',refresh:true});
+ assert.deepEqual(sent.at(-1),{op:'image_download',flavor:'VANILLA',system_sha256:'van',vendor_sha256:'ven',connections:8});
+ assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('toasts',context))).filter(t=>t.startsWith('error')),[]);
+});
+
+test('Get started reports why the image sources could not be checked',async()=>{
+ const calls=[];
+ const {context}=gui(async(command,args)=>{if(command!=='runtime_controller')return;calls.push(args.request);
+  if(args.request.op==='image_catalog')return {status:'Failed',error:'Name resolution failed',report:null};});
+ await tick();
+ vm.runInContext("toasts=[];showAppToast=(message,kind)=>{toasts.push(kind+': '+message);};imageDownloadState={status:'Idle',available_images:[]};imageCatalogState={status:'Idle',error:null,report:null}",context);
+ await vm.runInContext("runQuickStart('download')",context);
+ assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('toasts',context))),['error: Cannot download Android: Name resolution failed']);
+ assert.equal(calls.some(r=>r.op==='image_download'),false);
+});
+
 test('community images come with the image check, download by id, and ask for an update when too new',async()=>{
  const calls=[];
  const {context,element}=gui(async(command,args)=>{if(command==='runtime_controller'){calls.push(args.request);return {status:'Downloading',flavor:'CUSTOM',community:true,custom_name:'LineageOS 24.0 (WayDroid-ATV)',download_bytes:10,received_bytes:1,phase:'Downloading system archive',cache_path:'/cache',free_bytes:1,available_images:[]};}},undefined,'?view=settings');

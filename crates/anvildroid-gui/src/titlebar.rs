@@ -39,12 +39,6 @@ pub fn install_window(window: &tauri::WebviewWindow) -> Result<(), Box<dyn std::
         {
             crate::preferences::release_main_later(webview.app_handle());
         }
-        let square = event
-            .new_window_state()
-            .intersects(gdk::WindowState::MAXIMIZED | gdk::WindowState::FULLSCREEN);
-        let _ = webview.eval(format!(
-            "document.documentElement.classList.toggle('window-square', {square})"
-        ));
         gtk::glib::Propagation::Proceed
     });
     install_native(&native, window.app_handle().clone());

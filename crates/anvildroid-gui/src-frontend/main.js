@@ -1075,8 +1075,9 @@ async function runQuickStart(action) {
   renderQuickStart();
   try {
     if (action === 'download') {
-      if (imageCatalogState?.status !== 'Ready') await checkOfficialImages(false);
-      const variants = imageCatalogState?.report?.variants || [];
+      // A new install has no saved list: ask the image sources and wait.
+      if (!await currentImageCatalog()) throw new Error(imageCatalogState?.error || 'Cannot check the image sources. Check your connection, then try again.');
+      const variants = imageCatalogState.report?.variants || [];
       const variant = variants.find(item => item.flavor === 'VANILLA' && item.matching_versions) || variants.find(item => item.matching_versions);
       if (!variant) throw new Error(imageCatalogState?.error || 'No compatible official image was found');
       await startImageDownload(variant.flavor);
@@ -3108,17 +3109,22 @@ document.getElementById('image-download-connections').value = String(imageDownlo
 document.getElementById('image-download-connections').addEventListener('change', event => {
   try { localStorage.setItem(IMAGE_CONNECTIONS_KEY, event.target.value); } catch (_) { /* ignore */ }
 });
+// Checks the image sources unless this session already did, and waits for the result.
+async function currentImageCatalog() {
+  if (imageCatalogState?.status === 'Ready') return true;
+  await checkOfficialImages(true);
+  for (let wait = 0; wait < 40 && imageCatalogState?.status === 'Checking'; wait++) {
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await checkOfficialImages(false);
+  }
+  return imageCatalogState?.status === 'Ready';
+}
 async function startImageDownload(flavor) {
   if (runtimeBatchBusy || imageDownloadBusy || imageDownloadActive()) return;
   // A list saved by an earlier check is shown at once; downloading from it
   // first checks the sources again, since an image may have been replaced.
-  if (imageCatalogState?.status !== 'Ready' && imageCatalogState?.report) {
-    await checkOfficialImages(true);
-    for (let wait = 0; wait < 40 && imageCatalogState?.status === 'Checking'; wait++) {
-      await new Promise(resolve => setTimeout(resolve, 500));
-      await checkOfficialImages(false);
-    }
-    if (imageCatalogState?.status !== 'Ready') { showAppToast('Cannot check the image sources. Check your connection, then try the download again.', 'error'); return; }
+  if (imageCatalogState?.status !== 'Ready' && imageCatalogState?.report && !await currentImageCatalog()) {
+    showAppToast('Cannot check the image sources. Check your connection, then try the download again.', 'error'); return;
   }
   if (imageCatalogState?.status !== 'Ready') return;
   const pinned = (imageCatalogState.report.community || []).find(item => item.id === flavor);
