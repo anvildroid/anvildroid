@@ -330,13 +330,12 @@ html, body { height:100%; overflow:hidden; }
 @media(max-width:760px) { .google-registration-notice { align-items:stretch; flex-direction:column; } #google-registration-dialog { padding:16px; } }
 @media(max-width:760px) { .library-empty-panel { padding:18px; } }
 
-/* The alpha-backed WebView clips the bottom corners; GTK owns the top corners. */
-html, body { background: transparent; }
+/* The window is opaque: WebKitGTK 2.54 without GPU compositing leaves a
+   transparent WebView partly unpainted. */
+html, body { background: var(--bg-primary); }
 .layout {
   background: radial-gradient(900px 600px at 80% -10%, var(--bg-hover) 0%, transparent 65%), var(--bg-primary);
-  border-radius: 0 0 8px 8px;
 }
-.window-square .layout { border-radius: 0; }
 #page-apps.active .apps-grid { scrollbar-gutter: stable; }
 .library-runtime-filter { position:relative; }
 #page-apps .unified-filters .library-runtime-filter > summary { display:block; position:relative; line-height:26px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; list-style:none; }
