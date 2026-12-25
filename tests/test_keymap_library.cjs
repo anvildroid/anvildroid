@@ -26,7 +26,7 @@ function setup(){
     if(request.op==='keymap_scheme'){if(states.schemes instanceof Error)throw states.schemes;return states.schemes;}
     throw new Error('Unexpected operation');
   };
-  const ctx=vm.createContext({window:{AnvilKeymapDrafts:model,AnvilKeymapActions:{open:async(...args)=>edits.push(args)},localStorage:{length:0},__TAURI__:{core:{invoke},dialog:{save:async options=>{dialogs.push(options);return states.exportPath;}}},addEventListener(){}},document:{getElementById:el,createElement:tag=>new Element(tag),createDocumentFragment:()=>new Element('#fragment')}});
+  const ctx=vm.createContext({window:{AnvilKeymapDrafts:model,AnvilAppIdentity:(runtime,pkg)=>({label:pkg==='com.test.game'?'Test Game':'',icon:null}),AnvilKeymapActions:{open:async(...args)=>edits.push(args),showApps:()=>edits.push(['apps'])},localStorage:{length:0},__TAURI__:{core:{invoke},dialog:{save:async options=>{dialogs.push(options);return states.exportPath;}}},addEventListener(){}},document:{getElementById:el,createElement:tag=>new Element(tag),createDocumentFragment:()=>new Element('#fragment')}});
   vm.runInContext(source,ctx);
   return {el,calls,edits,exports,dialogs,states,api:ctx.window.AnvilKeymapLibrary};
 }
@@ -34,6 +34,7 @@ function report(runtime,pkg='com.test.game'){
   return {runtime_id:runtime,invalid_count:0,profiles:[{runtime,package:pkg,bindings:[{evdev:30,nx:100,ny:200,kind:'tap'}],source:'runtime'}]};
 }
 function descendants(element,tag){return element.children.flatMap(c=>[...(c.tag===tag?[c]:[]),...descendants(c,tag)]);}
+const chips=element=>descendants(element,'span').filter(c=>c.className==='controls-chip');
 test('Controls entry stays library-only and diagnostics/shortcuts start collapsed',()=>{
   const html=fs.readFileSync('crates/anvildroid-gui/src-frontend/index.html','utf8');
   assert.doesNotMatch(html,/id="keymap-editor-development"|src="keymap-editor.js"|Refresh saved keymaps|not active/);
@@ -52,9 +53,27 @@ test('Default Frozen profiles load alongside managed profiles, with scoped editi
   el('probe-runtime').value='default';el('probe-runtime').events.change();assert.equal(el('install-touch-probe').disabled,false);
   el('keymap-runtime-filter').value='default';el('keymap-runtime-filter').events.change();
   assert.doesNotMatch(el('keymap-saved-list').textContent,/Gaming/);
-  // Editing happens in the app window (F2); the list offers no edit button.
-  assert.ok(!descendants(el('keymap-saved-list'),'button').some(b=>/Edit keymap/.test(b.attributes['aria-label']||'')));
-  assert.match(el('keymap-saved-list').textContent,/press F2/);assert.equal(edits.length,0);
+  // Each listed app has one Edit controls button that opens the editor for exactly that app and device.
+  assert.equal(edits.length,0);
+  const edit=descendants(el('keymap-saved-list'),'button').filter(b=>b.textContent==='Edit controls');
+  assert.equal(edit.length,1);assert.equal(edit[0].attributes['aria-label'],'Edit controls · Test Game');assert.equal(edit[0].disabled,false);
+  assert.match(edit[0].className,/btn-primary/);
+  await edit[0].events.click();
+  assert.deepEqual(edits,[['default','com.test.game','Test Game']]);
+  assert.equal(edit[0].textContent,'Edit controls');assert.equal(edit[0].disabled,false);
+  assert.match(el('keymap-saved-list').textContent,/press F2 in its window/);
+  assert.doesNotMatch(el('keymap-saved-list').textContent,/keymap/i);
+});
+test('Empty page explains the three steps, the in-game shortcuts and leads to Apps',async()=>{
+  const {api,el,edits}=setup();await api.refresh();
+  const text=el('keymap-saved-list').textContent;
+  assert.match(text,/No game has controls yet/);
+  for(const step of [/Open the game/,/Open the editor/,/Edit controls, or press F2 in the game window/,/Place buttons and press keys/,/then Save/])assert.match(text,step);
+  assert.deepEqual(descendants(el('keymap-saved-list'),'kbd').map(k=>k.textContent),['F2','F3','F4']);
+  assert.match(text,/Controls on \/ off/);assert.match(text,/Show \/ hide key hints/);
+  assert.doesNotMatch(text,/keymap/i);
+  await descendants(el('keymap-saved-list'),'button').find(b=>b.textContent==='Choose a game').events.click();
+  assert.deepEqual(edits,[['apps']]);
 });
 test('Managed inventory failure does not block Default, failed refresh retains profiles',async()=>{
   const {api,el,states}=setup();states.failList=true;states.profiles.set('default',report('default'));
@@ -71,6 +90,8 @@ test('Cached stopped profiles remain visible, but editing is disabled',async()=>
   assert.match(el('keymap-saved-list').textContent,/com.test.game/);
   assert.match(el('keymap-saved-list').textContent,/Stopped/);
   assert.equal(el('install-touch-probe').disabled,true);
+  const edit=descendants(el('keymap-saved-list'),'button').find(b=>b.textContent==='Edit controls');
+  assert.equal(edit.disabled,true);assert.match(edit.title,/Start this device/);
 });
 test('Invalid native scope, duplicate packages or bindings never replace cached profiles',async()=>{
   const {api,el,states}=setup();states.profiles.set('default',report('default'));await api.refresh();
@@ -94,11 +115,13 @@ test('Advanced runtime profiles validate and show truthful type and bounded para
   const {api,el,states}=setup();
   const result=report('default');
   result.profiles[0].bindings=['wasd','swipe','repeat','skill','macro','aim'].map((kind,i)=>({
-    evdev:i===0?17:100+i,nx:100,ny:200,kind,end_nx:400,end_ny:500,duration_ms:250,repeat_count:3}));
+    evdev:i===0?17:101+i,nx:100,ny:200,kind,end_nx:400,end_ny:500,duration_ms:250,repeat_count:3}));
   states.profiles.set('default',result);await api.refresh();
-  const titles=descendants(el('keymap-saved-list'),'kbd').map(c=>c.title);
-  assert.deepEqual(titles,['WASD joystick','Swipe · 250 ms · endpoint 400, 500','Repeated click · 250 ms',
-    'Skill cast','Bounded macro · 250 ms · 3 clicks · endpoint 400, 500','Aim / left-click fire · endpoint 400, 500']);
+  const titles=chips(el('keymap-saved-list')).map(c=>c.title);
+  assert.deepEqual(titles,['Joystick · W A S D','Swipe · Home · takes 250 ms','Repeat tap · Up · every 250 ms while held',
+    'Skill · Page Up','Macro · Left · 3 taps, 250 ms apart','Aim point · Right · left mouse fires']);
+  assert.deepEqual(chips(el('keymap-saved-list')).map(c=>c.textContent),['W A S D Joystick','Home Swipe','Up Repeat tap','Page Up Skill','Left Macro','Right Aim point']);
+  for(const title of titles)assert.doesNotMatch(title,/\d+, \d+|endpoint|Key \d/);
   for(const mutate of [b=>b.kind='unknown',b=>b.duration_ms=49,b=>b.duration_ms=NaN,
                       b=>b.repeat_count=21,b=>b.end_nx=65536,b=>b.duration_ms=5000]){
     const bad=report('default','com.bad.advanced');
@@ -120,9 +143,10 @@ test('V3 sources display mouse, pointer and look settings and reject invalid reg
     sensitivity_x:100,sensitivity_y:150,invert_y:1,activation:'capture'});
   const good=report('default');good.profiles[0].bindings=[binding('look','mouse',273),binding('mouse_touch','pointer',0),binding('tap','keyboard',273)];
   states.profiles.set('default',good);await api.refresh();
-  const chips=descendants(el('keymap-saved-list'),'kbd');
-  assert.deepEqual(chips.map(c=>c.textContent),['Mouse right','Pointer','Key 273']);
-  assert.match(chips[0].title,/Look · mouse · release.*region ±8192, ±8192.*100%.*inverted Y · capture/);
+  const shown=chips(el('keymap-saved-list'));
+  assert.deepEqual(shown.map(c=>c.textContent),['Right mouse Mouse camera','Mouse Mouse touch','Key 273 Tap']);
+  assert.equal(shown[0].title,'Mouse camera · Right mouse · press to turn on or off · sensitivity 100% / 150% · up and down inverted');
+  assert.doesNotMatch(shown[0].title,/8192|region|radius/);
   for(const mutate of [b=>b.input_source='invalid',b=>b.evdev=277,b=>b.look_width=32768,b=>b.nx=0,
     b=>b.sensitivity_y=9,b=>b.invert_y=2,b=>b.activation='invalid',b=>b.radius=255,b=>b.ramp_ms=1001]){
     const bad=report('default','com.bad.vthree');bad.profiles[0].bindings=[binding('look','mouse',273)];
@@ -161,8 +185,40 @@ test('Schemes live in existing app library row and load only when expanded',asyn
   assert.ok(calls.some(r=>r.op==='keymap_scheme'&&r.action==='list'));
   const tools=descendants(el('keymap-saved-list'),'tr').find(r=>r.className==='controls-scheme-row');
   assert.equal(tools.hidden,false);
-  for(const label of ['Use','New','Clone','Rename','Reset','Remove','Export','Import…'])assert.ok(tools.textContent.includes(label));
-  assert.match(tools.textContent,/Save or cancel the open app editor/);
+  for(const label of ['Use','New','Clone','Rename','Reset…','Remove…','Export','Import…'])assert.ok(descendants(tools,'button').some(b=>b.textContent===label),label);
+  assert.match(tools.textContent,/Active Default/);assert.match(tools.textContent,/add a scheme without switching to it/);
+  // The active scheme is already in use; names are required before New, Clone and Rename reach the controller.
+  const use=descendants(tools,'button').find(b=>b.textContent==='Use');assert.equal(use.disabled,true);assert.match(use.title,/already active/);
+  const sent=calls.length;await descendants(tools,'button').find(b=>b.textContent==='New').events.click();
+  assert.equal(calls.length,sent);assert.match(tools.textContent,/Type a name/);
+});
+test('A new scheme is announced as not in use and Use now activates it',async()=>{
+  const {api,states,el,calls}=setup();states.profiles.set('default',report('default'));
+  const custom='s-'+'2'.repeat(32),base={runtime_id:'default',package:'com.test.game',revision:'a'.repeat(64),selected:'default',
+    schemes:[{id:'default',name:'Default',binding_count:1,reference:null}]};
+  states.schemes=base;await api.refresh();
+  const detail=descendants(el('keymap-saved-list'),'details').find(d=>d.children.some(c=>c.textContent==='Schemes'));
+  detail.open=true;detail.events.toggle();await new Promise(resolve=>setImmediate(resolve));
+  const tools=descendants(el('keymap-saved-list'),'tr').find(r=>r.className==='controls-scheme-row');
+  assert.ok(!descendants(tools,'button').some(b=>b.textContent==='Use now'));
+  descendants(tools,'input').find(e=>e.type==='text').value='PvP';
+  states.schemes={...base,revision:'b'.repeat(64),schemes:[...base.schemes,{id:custom,name:'PvP',binding_count:0,reference:null}]};
+  await descendants(tools,'button').find(b=>b.textContent==='New').events.click();
+  assert.equal(calls.at(-1).action,'create');
+  assert.match(tools.textContent,/Scheme “PvP” added\. It is not in use yet: “Default” is still active\./);
+  assert.equal(descendants(tools,'select')[0].value,custom);
+  states.schemes={...states.schemes,revision:'c'.repeat(64),selected:custom};
+  await descendants(tools,'button').find(b=>b.textContent==='Use now').events.click();
+  assert.deepEqual([calls.at(-1).action,calls.at(-1).scheme_id],['select',custom]);
+  assert.match(tools.textContent,/Now using “PvP”/);assert.match(tools.textContent,/Active PvP/);
+  assert.ok(!descendants(tools,'button').some(b=>b.textContent==='Use now'));
+});
+test('Reset and Remove ask before changing a scheme',async()=>{
+  const {api,states,el,calls}=setup();states.profiles.set('default',report('default'));
+  states.schemes={runtime_id:'default',package:'com.test.game',revision:'a'.repeat(64),selected:'default',schemes:[{id:'default',name:'Default',binding_count:1,reference:null}]};
+  assert.match(source,/\['remove','reset'\]\.includes\(action\)&&typeof AppDialog!=='undefined'/);
+  assert.match(source,/title:'Reset scheme'/);assert.match(source,/title:'Remove scheme'/);
+  await api.refresh();assert.ok(calls.length);
 });
 
 test('Scheme names share the backend 48 Unicode code point bound in responses and authoring',async()=>{
@@ -196,9 +252,9 @@ test('V4 custom directions, walk modifier, suspend, skill cancel and pointer wal
     {...base,kind:'skill',evdev:16,skill_mode:2,cancel_key:18,cancel_x:0,cancel_y:0},
     {...base,kind:'walk',input_source:'mouse',evdev:273}];
   states.profiles.set('default',r);await api.refresh();
-  const titles=descendants(el('keymap-saved-list'),'kbd').map(c=>c.title);
-  assert.match(titles[0],/Custom movement joystick.*directions ↑ \/ ← \/ ↓ \/ →.*40% radius/);
-  assert.match(titles[0],/walk Left Shift/);assert.match(titles[1],/show cursor Left Alt/);assert.match(titles[2],/toggle cast.*cancel/);assert.match(titles[3],/Right-click to walk/);
+  const titles=chips(el('keymap-saved-list')).map(c=>c.title);
+  assert.match(titles[0],/^Joystick · Arrow keys · Left Shift walks slowly \(40%\)$/);
+  assert.match(titles[1],/Left Alt shows the cursor/);assert.match(titles[2],/^Skill · Q · press again to cast · E cancels$/);assert.match(titles[3],/^Right-click move · Right mouse$/);
   for(const mutate of [b=>b.left_key=103,b=>b.walk_key=60,b=>b.walk_radius=9,b=>b.suspend_key=56,b=>delete b.right_key]){
     const bad=JSON.parse(JSON.stringify(r));bad.profiles[0].package='com.bad.vfour';mutate(bad.profiles[0].bindings[0]);
     states.profiles.set('default',bad);await api.refresh();assert.doesNotMatch(el('keymap-saved-list').textContent,/com.bad.vfour/);
@@ -233,8 +289,8 @@ test('Automatic FPS camera inventory keeps F5 and Alt, rejects auto on other con
     up_key:0,left_key:0,down_key:0,right_key:0,walk_key:0,walk_radius:0,suspend_key:56,
     drag_shot:0,skill_mode:0,cancel_key:0,cancel_x:0,cancel_y:0}];
   states.profiles.set('default',r);await api.refresh();
-  const chip=descendants(el('keymap-saved-list'),'kbd')[0];
-  assert.equal(chip.textContent,'F5');assert.match(chip.title,/auto.*show cursor Left Alt/);
+  const chip=chips(el('keymap-saved-list'))[0];
+  assert.equal(chip.textContent,'F5 Mouse camera');assert.match(chip.title,/always on.*Left Alt shows the cursor/);
   const bad=JSON.parse(JSON.stringify(r));bad.profiles[0].package='com.bad.auto';
   bad.profiles[0].bindings[0].kind='swipe';bad.profiles[0].bindings[0].suspend_key=0;
   states.profiles.set('default',bad);await api.refresh();
@@ -249,7 +305,7 @@ test('Remove is disabled for Default and the active scheme, enabled for an inact
   const detail=descendants(el('keymap-saved-list'),'details').find(d=>d.children.some(c=>c.textContent==='Schemes'));
   detail.open=true;detail.events.toggle();await new Promise(resolve=>setImmediate(resolve));
   const tools=descendants(el('keymap-saved-list'),'tr').find(r=>r.className==='controls-scheme-row');
-  const remove=descendants(tools,'button').find(b=>b.textContent==='Remove'),select=descendants(tools,'select')[0];
+  const remove=descendants(tools,'button').find(b=>b.textContent==='Remove…'),select=descendants(tools,'select')[0];
   assert.equal(remove.disabled,true);assert.match(remove.title,/Default scheme cannot be removed/);
   select.value=custom;select.events.change();
   assert.equal(remove.disabled,false);

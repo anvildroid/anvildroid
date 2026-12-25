@@ -78,7 +78,7 @@ html:where([data-skin="hud"]), :where([data-skin="hud"]) body {
 :where([data-skin="hud"]) input[type="checkbox"], :where([data-skin="hud"]) input[type="radio"] { accent-color: var(--accent); }
 
 /* Status labels: square tags. */
-:where([data-skin="hud"]) .runtime-status, :where([data-skin="hud"]) .status-badge { text-transform: uppercase; letter-spacing: .06em; font-size: var(--font-xs); font-weight: 700; }
+:where([data-skin="hud"]) .runtime-status, :where([data-skin="hud"]) .status-badge, :where([data-skin="hud"]) .controls-badge { text-transform: uppercase; letter-spacing: .06em; font-size: var(--font-xs); font-weight: 700; }
 
 /* Progress: solid bars. */
 :where([data-skin="hud"]) progress { appearance: none; height: 6px; background: var(--bg-raised); border: 0; }

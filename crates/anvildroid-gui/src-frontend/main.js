@@ -1218,7 +1218,7 @@ let activeMenu = null;
 async function appMenuAction(action, pkg, label, blockReason, runtimeId = 'default', user = 0) {
   if(probeInstallBusy)return;
   if(action==='compatibility')return featureTools().compatibility.open(runtimeId,pkg,label);
-  if(action==='keymap')return openKeymapOverlay(runtimeId,pkg);
+  if(action==='keymap')return openKeymapOverlay(runtimeId,pkg,label);
   if (action === 'remove-shortcut') {
     if (pendingLaunch || pendingAppAction) return;
     pendingAppAction = true;
@@ -1323,6 +1323,7 @@ function showContextMenu(e, pkg, label, runtimeId = 'default', user = 0) {
     ['details', 'App details'],
     ['favorite', library.favorites.includes(pkg) ? 'Remove favorite' : 'Add favorite'],
     ['info', 'Android App Info'],
+    ['keymap', 'Edit controls'],
     ['compatibility', 'Compatibility…'],
     ...(managedApp?.third_party ? [['clone', 'Clone app…']] : []),
     ['force-stop', blockReason ? 'Force-stop (protected component)' : 'Force-stop…'],
@@ -1374,28 +1375,64 @@ function showContextMenu(e, pkg, label, runtimeId = 'default', user = 0) {
 function removeContextMenu() {
   if (activeMenu) { activeMenu.remove(); activeMenu = null; }
 }
-async function openKeymapOverlay(runtimeId,pkg){
+async function openKeymapOverlay(runtimeId,pkg,label){
   if(pendingAppAction||pendingLaunch)return;
-  if(runtimeId!=='default'&&!/^r-[0-9a-f]{32}$/.test(runtimeId)){showAppToast('Select a desktop device to edit keymaps.','info');return;}
-  pendingAppAction=true;
-  try{
-    showAppToast('Opening keymap overlay on the running app…','info');
+  if(runtimeId!=='default'&&!/^r-[0-9a-f]{32}$/.test(runtimeId)){showAppToast('Choose an app on a device to edit its controls.','info');return;}
+  const name=label||appIdentity(runtimeId,pkg).label||pkg;
+  const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  // Ask the app's window to show its editor. Rejects when the app has no single window yet.
+  const requestEditor=async()=>{
     let job=await controllerRequest({op:'app_action',id:runtimeId,action:'keymap_edit',package:pkg});
     if(runtimeId==='default'){
-      if(job?.action!=='keymap_edit'||job.package!==pkg||job.success!==true)throw new Error('Overlay request not confirmed');
-      showAppToast(job.message||'Overlay attached.','success');return;
+      if(job?.action!=='keymap_edit'||job.package!==pkg||job.success!==true)throw new Error('The editor did not confirm that it opened');
+      return;
     }
-    const token=job.id,deadline=Date.now()+15000;
+    const token=job?.id,deadline=Date.now()+15000;
     while(true){
-      if(job.id!==token||job.runtime_id!==runtimeId||job.package!==pkg||job.action!=='keymap_edit')throw new Error('App operation changed; overlay request not confirmed');
-      if(job.status==='Succeeded'){showAppToast(job.result?.message||'Overlay attached. Edit on the app window; Save or Escape to leave.','success');break;}
-      if(job.status!=='Running'||Date.now()>deadline)throw new Error(job.error||'Overlay request timed out');
-      await new Promise(resolve=>setTimeout(resolve,150));job=await controllerRequest({op:'app_job',id:runtimeId});
+      if(!token||job.id!==token||job.runtime_id!==runtimeId||job.package!==pkg||job.action!=='keymap_edit')throw new Error('Another app operation started; the editor was not confirmed');
+      if(job.status==='Succeeded')return;
+      if(job.status!=='Running'||Date.now()>deadline)throw new Error(job.error||'The editor did not open in time');
+      await pause(150);job=await controllerRequest({op:'app_job',id:runtimeId});
     }
-  }catch(error){showAppToast(`Cannot edit keymap: ${error.message||error}`,'error');}
+  };
+  const noWindow=error=>/Open exactly one window/.test(String(error?.message||error));
+  pendingAppAction=true;
+  try{
+    showAppToast(`Opening the controls editor for ${name}…`,'info');
+    try{await requestEditor();}
+    catch(error){
+      if(!noWindow(error))throw error;
+      // The app is not open yet: start it, then ask again until its window exists.
+      showAppToast(`Opening ${name} — the controls editor appears when its window is ready…`,'info');
+      let job=await controllerRequest({op:'app_action',id:runtimeId,action:'launch',package:pkg});
+      const token=job?.id;
+      for(let attempt=0;runtimeId!=='default'&&job?.status==='Running'&&attempt<90;attempt++){
+        await pause(500);job=await controllerRequest({op:'app_job',id:runtimeId});
+        if(job?.id!==token||job.action!=='launch'||job.package!==pkg)throw new Error('Another app operation started. Try again.');
+      }
+      if(job?.status!=='Succeeded')throw new Error(job?.error||'The app did not open');
+      for(const deadline=Date.now()+20000;;){
+        await pause(1000);
+        try{await requestEditor();break;}
+        catch(retry){if(!noWindow(retry)||Date.now()>deadline)throw retry;}
+      }
+    }
+    showAppToast(`Controls editor is open in the ${name} window. Place buttons, press a key for each, then Save.`,'success');
+  }catch(error){showAppToast(`Cannot edit controls for ${name}: ${controlsEditorError(error)}`,'error');}
   finally{pendingAppAction=false;}
 }
-window.AnvilKeymapActions={open:openKeymapOverlay};
+// Backend wording to what the user can do about it.
+function controlsEditorError(error){
+  const message=String(error?.message||error);
+  if(/Start this runtime|Start an updated desktop runtime/.test(message))return 'Its device is not running. Start the device, then try again.';
+  if(/requires Desktop mode/.test(message))return 'This device does not show app windows on your desktop. Restart it from your desktop session, then try again.';
+  if(/Open exactly one window/.test(message))return 'No single window of this app was found. Open the app once (close extra copies), then press F2 in its window.';
+  if(/Overlay refused/.test(message))return 'The editor is busy. Finish the current edit in the app window, then try again.';
+  if(/did not acknowledge|Update and restart|load the updated/.test(message))return 'The app window did not answer. Restart this device, open the app and try again.';
+  if(/No launcher activity/.test(message))return 'This app has no window to put controls on.';
+  return message;
+}
+window.AnvilKeymapActions={open:openKeymapOverlay,showApps:()=>navigatePage('apps')};
 
 document.addEventListener('pointerdown', e => {
   if (activeMenu && !activeMenu.contains(e.target)) removeContextMenu();

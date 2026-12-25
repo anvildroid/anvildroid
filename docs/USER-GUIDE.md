@@ -133,31 +133,51 @@ starts.
 
 ![Game Controls with control schemes](images/game-controls.png)
 
-Map keyboard and mouse to touch in any Android app or game.
+Play touch games with your keyboard and mouse. Controls are set up once per
+game and device.
 
-1. Open the app, then press <kbd>F2</kbd> (or the window's header menu →
-   **Edit keymap**). An overlay editor opens on top of the app.
-2. Add controls where the game expects touches: tap, hold, joystick (WASD),
-   swipe, repeat, skill, macro, aim, mouse-to-touch and FPS mouse look.
-3. Save. The controls work whenever that app has focus.
+1. **Open the editor.** Right-click the game on the **Apps** page and choose
+   **Edit controls**, or click **Edit controls** next to it on the **Game
+   Controls** page. AnvilDroid opens the game if it is not open yet and shows
+   the editor on top of it. Pressing <kbd>F2</kbd> in the game window does the
+   same. An already open game is not brought to the front: switch to its
+   window yourself.
+2. **Place controls and press keys.** Pick a control from the palette, click
+   the on-screen button it should press, then press the key (or mouse button)
+   for it. The palette starts with **Tap**, **Joystick (WASD)**, **Aim with
+   mouse**, **Shoot (left mouse)** and **Skill**; the others are under
+   **More**. Double-click an empty spot to add a Tap there. <kbd>Esc</kbd>
+   cancels the step you are in.
+3. **Save.** The controls work whenever that game has focus. Leaving the
+   editor with unsaved changes asks you to confirm.
 
-| Key | Action |
+| Key (in the game window) | Action |
 |---|---|
-| <kbd>F2</kbd> | Edit keymap |
+| <kbd>F2</kbd> | Edit controls |
 | <kbd>F3</kbd> | Turn the controls on or off (e.g. to type in chat) |
-| <kbd>F4</kbd> | Show or hide the control markers |
-| <kbd>Esc</kbd> | Cancel editing |
+| <kbd>F4</kbd> | Show or hide the key hints |
+| <kbd>Esc</kbd> | Cancel the current step in the editor |
 
-The **Game Controls** page lists every app with saved controls, per device.
-Open **Schemes** under an app to keep several layouts:
+Controls you can place: Tap, Hold, Joystick, Swipe, Repeat tap, Skill, Macro,
+Aim point, Mouse touch, Mouse camera and Right-click move.
+[Game controls](GAME-CONTROLS.md) describes each one.
 
+The **Game Controls** page lists every game with saved controls, per device,
+with its keys ("Space · Hold", "W A S D · Joystick"). A device has to be
+running for its games to appear and for **Edit controls** to work. Open
+**Schemes** under a game to keep several layouts:
+
+- The **Active** badge names the scheme the game uses; the editor saves to it.
 - **Use** makes the selected scheme active.
 - **New**, **Clone** and **Rename** take the name typed in **New name**.
 - **Export** saves a scheme as an AnvilDroid JSON file; **Import…** loads one.
-- **Reset** clears the selected scheme. **Remove** deletes a custom scheme that
-  is not active (Default cannot be removed).
+- New, cloned and imported schemes are **not** active until you choose **Use
+  now** (shown right after adding one) or select them and press **Use**.
+- **Reset…** clears every control in the selected scheme and **Remove…**
+  deletes a custom scheme that is not active (Default cannot be removed).
+  Both ask first.
 
-Save or cancel the editor in the app window before changing schemes.
+Save or cancel the editor in the game window before changing schemes.
 **Touch diagnostics** installs a small probe app to check that touches arrive.
 
 ## Developer (ADB)

@@ -23,7 +23,8 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
 test('remove option appears only for existing shortcut and targets the selected runtime',async()=>{
  const {ctx,calls,pending,items}=setup();const runtime='r-'+'a'.repeat(32);
  ctx.showContextMenu({clientX:10,clientY:780},'com.example.game','Game',runtime);
- assert.ok(!items().includes('Edit keymap (F2 in app window)'));
+ // The editor is reachable from the app menu, next to Compatibility.
+ assert.equal(items()[items().indexOf('Compatibility…')-1],'Edit controls');
  assert.ok(!items().includes('Remove menu shortcut'));
  assert.equal(calls[0].cmd,'has_app_shortcut');assert.equal(calls[0].args.runtimeId,runtime);
  pending[0].resolve(true);await flush();
