@@ -220,7 +220,10 @@ scheme, in the order of the list and back to the first after the last. The
 window shows "Controls: " and the scheme's name, and the new controls work at
 once; the game is not restarted. Keys held at that moment are released. With
 only one scheme the window says so. The shortcut is not passed on to the
-game.
+game. It is left to the game when the current scheme has no controls, or has
+a control on <kbd>Ctrl</kbd> or <kbd>Shift</kbd> (so holding crouch and sprint
+and pressing <kbd>Q</kbd> never switches schemes); change the scheme in
+AnvilDroid then.
 
 In the editor, the title **Editing: _scheme_** at the top left opens the list
 of the game's schemes; pick one to edit it instead. If you have unsaved

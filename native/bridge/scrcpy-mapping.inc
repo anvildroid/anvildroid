@@ -424,11 +424,29 @@ static int map_tap_outlasts(struct map_advanced *a) {
      a->elapsed+(map_monotonic_ms()-a->started)>=a->point.duration)return 0;
   a->phase=1;return 1;
 }
+/* Taps that finish on their own keep a contact after their key is up. Quick
+ * presses of a long Tap could so use all ten and leave none for a new press:
+ * the Tap closest to its end is then lifted early to make room. */
+static void map_make_room(int need) {
+  for(;;) {
+    int free=0,oldest=-1;
+    for(int i=0;i<10;++i) {
+      if(!map_points[i])++free;
+      else if(map_advanced[i].owner&&map_advanced[i].point.kind==KEYMAP_BASIC&&map_advanced[i].phase&&
+          (oldest<0||map_advanced[i].point.duration-map_advanced[i].elapsed<
+                     map_advanced[oldest].point.duration-map_advanced[oldest].elapsed))oldest=i;
+    }
+    if(free>=need||oldest<0)return;
+    map_advanced_end(oldest);
+    if(map_points[oldest])return; /* never loop on a contact that did not lift */
+  }
+}
 static int map_advanced_key(struct object *s,struct keymap_overlay *h,int index,int key,int state) {
   struct keymap_point p=h->model.points[index];
   if((p.kind==KEYMAP_LOOK&&p.activation&& !state)||
      (p.kind==KEYMAP_SKILL&&p.skill_mode==KEYMAP_SKILL_TOGGLE&&!state))return 1;
   int slot=-1;
+  if(state)map_make_room(1);
   for(int i=0;i<10;++i)if(map_advanced[i].owner==s&&map_advanced[i].point.key==p.key&&map_advanced[i].point.source==p.source&&
       !(map_advanced[i].point.kind==KEYMAP_BASIC&&map_advanced[i].phase))slot=i;
   if(p.kind==KEYMAP_DPAD) {
@@ -957,6 +975,7 @@ static int map_zoom_wheel(struct object *o) {
 static int map_zoom_begin(struct object *s,int task,const struct keymap_point *p,int cx,int cy,int apart) {
   int tx,ty,tw,th,first=-1,second=-1;
   if(!map_task(s,&tx,&ty,&tw,&th)||!map_connect())return 0;
+  map_make_room(2);
   for(int i=0;i<10;++i)if(!map_points[i]){if(first<0)first=i;else if(second<0)second=i;}
   if(second<0)return 0; /* other controls hold the contacts: this step is ignored */
   int edge=tw<th?tw:th;

@@ -460,6 +460,23 @@ static void keymap_toggle(struct object *s, int visibility) {
  * by the old scheme are let go at once, and the release of every key that
  * held one is swallowed, as F3 does. Never while a draft is open anywhere:
  * the editor owns the active profile until it is saved or dropped. */
+/* The shortcut belongs to the game when its controls use Ctrl or Shift (a
+ * crouch or sprint held while Q is pressed must not switch schemes), and to
+ * the app when it has no controls at all. */
+static int keymap_scheme_hotkey_free(struct object *s) {
+  if (!s) return 0;
+  for (struct object *o = objects; o; o = o->next)
+    if (o->overlay) return 1; /* an open editor answers with its notice */
+  if (!s->hints) return 0;
+  const struct keymap_model *m = &s->hints->model;
+  for (int i = 0; i < m->count; ++i) {
+    const struct keymap_point *p = &m->points[i];
+    int keys[8], n = keymap_key_reservations(p, keys);
+    for (int k = 0; k < n; ++k)
+      if (keys[k] == 29 || keys[k] == 97 || keys[k] == 42 || keys[k] == 54) return 0;
+  }
+  return 1;
+}
 static void keymap_scheme_hotkey(struct object *s) {
   if (!s || !keymap_connection_ready()) return;
   for (struct object *o = objects; o; o = o->next)
@@ -1136,7 +1153,8 @@ static void keymap_key(void *data, struct proxy *p, uint32_t serial,
   /* Ctrl+Shift+Q: the next scheme of the focused app. The Q never reaches
    * the game or a binding; its release is swallowed as a blocked key. */
   if (ANVIL_KEYMAP_EDITOR && key == 16 && state && o->keyboard_focus &&
-      (o->keyboard_mods & (1 | 4 | 8 | 64)) == 5 && !(f && f->label_capture)) {
+      (o->keyboard_mods & (1 | 4 | 8 | 64)) == 5 && !(f && f->label_capture) &&
+      keymap_scheme_hotkey_free(o->keyboard_focus)) {
     if (!blocked) { /* a key repeat asks nothing more */
       o->keymap_blocked_keys[key / 32] |= 1u << (key % 32);
       keymap_scheme_hotkey(o->keyboard_focus);
@@ -1591,10 +1609,15 @@ static int keymap_scheme_recover(const char *generation) {
         stale=strcmp(gen,generation)||!state||(state==1&&strcmp(start,current));}
     }
   }
-  const char *journal[]={"pid-tmp","ready","record","new-a","new-m","old-a","old-m","restore-a","restore-m","reload"};
+  /* "ready" means files may be half replaced: only the host rolls that back.
+   * Without it nothing was replaced, or everything was, and the leftovers
+   * are removed exactly as the host does. Otherwise a bridge that died while
+   * preparing a switch would keep controls locked until the desktop app
+   * next touched the schemes. */
+  const char *journal[]={"ready","pid-tmp","record","new-a","new-m","old-a","old-m","restore-a","restore-m","reload"};
   for(unsigned i=0;stale&&i<sizeof(journal)/sizeof(journal[0]);++i){
     fd=openat(lock,journal[i],PROFILE_NOFOLLOW|PROFILE_CLOEXEC|PROFILE_NONBLOCK);
-    if(fd>=0){close(fd);stale=0;}else if(PROFILE_ERRNO!=2)stale=0;
+    if(fd>=0){close(fd);if(!i||unlinkat(lock,journal[i],0))stale=0;}else if(PROFILE_ERRNO!=2)stale=0;
   }
   int recovered=0;
   if(stale&&!unlinkat(lock,"pid",0)){
@@ -1777,7 +1800,7 @@ static int keymap_scheme_switch(const char *generation,const char *runtime,const
     int first=!renameat(lock,"new-a",dir,pkg),second=first&&!renameat(lock,"new-m",dir,sidecar);
     if(first&&!second) { /* the library did not follow: put the profile back */
       if(active_missing)unlinkat(dir,pkg,0);
-      else if(keymap_file_write(lock,"restore-a",active,active_size))renameat(lock,"restore-a",dir,pkg);
+      else renameat(lock,"old-a",dir,pkg); /* already on disk: needs no space */
     }
     ok=second;
     if(ok)fsync(dir);

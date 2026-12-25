@@ -304,7 +304,31 @@ static void taps_and_plain_clicks(int full) {
   test_fake_touch="";fake_ms=0;objects=0;task_count=1;
   memset(&map_fake_touch_hints,0,sizeof(map_fake_touch_hints));
 }
+/* Quick presses of a long Tap must not use up every contact: a new press
+ * lifts the Tap nearest its end and still lands. */
+static void long_taps_leave_room(void) {
+  scrcpy_mapping_cancel();memset(map_held,0,sizeof(map_held));
+  memset(map_mouse_latched,0,sizeof(map_mouse_latched));map_fd=-1;unavailable=0;
+  struct object s={.app=1,.has_bounds=1,.app_id="org.test"};objects=&s;
+  tasks[0]=(struct task){.id=5,.x=760,.y=154,.width=464,.height=824,.package="org.test"};task_count=1;
+  struct keymap_overlay h={.passive=1,.task=5,.package="org.test",.model={.count=2,.points={
+    {.key=2,.nx=10000,.ny=60000,.kind=KEYMAP_BASIC,.end_mode=KEYMAP_END_RELEASE,.duration=2000},
+    {.key=3,.nx=30000,.ny=30000,.kind=KEYMAP_BASIC,.end_mode=KEYMAP_END_RELEASE,.duration=50}}}};
+  assert(keymap_valid(&h.model,1));
+  fake_ms=300000;
+  for(int i=0;i<12;++i){
+    scrcpy_mapping_key(&s,&h,2,1);fake_ms+=40;scrcpy_mapping_key(&s,&h,2,0);fake_ms+=40;scrcpy_mapping_tick();
+    assert(map_count<=10);
+  }
+  assert(map_count==10);
+  int before=packets;
+  assert(scrcpy_mapping_key(&s,&h,3,1)&&packets-before==2&&last[1]==0&&map_count==10);
+  scrcpy_mapping_key(&s,&h,3,0);
+  scrcpy_mapping_cancel();assert(map_count==0);
+  objects=0;task_count=0;
+}
 int main(void) {
+  long_taps_leave_room();
   held_mouse_with_taps(0);held_mouse_with_taps(1);
   taps_and_plain_clicks(0);taps_and_plain_clicks(1);
   packets=0;memset(last,0,sizeof(last));

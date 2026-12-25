@@ -197,7 +197,13 @@ static void test_transaction(void) {
   /* A lock left by a writer that no longer exists is taken over. */
   assert(!mkdir("keymaps/.scheme-lock",0700));put("keymaps/.scheme-lock/pid","2147483646 1 " GEN "\n");
   assert(run("",&m,name)==1&&!strcmp(get(ACTIVE_FILE),P_B)&&!exists("keymaps/.scheme-lock"));
-  /* ...but never one that carries a desktop transaction's journal. */
+  /* A dead writer's leftovers without "ready" replaced nothing, or everything:
+   * they are removed as the host removes them, and the switch goes on. */
+  put(ACTIVE_FILE,P_A);put(LIBRARY_FILE,library);
+  assert(!mkdir("keymaps/.scheme-lock",0700));put("keymaps/.scheme-lock/pid","2147483646 1 " GEN "\n");
+  put("keymaps/.scheme-lock/old-a",P_A);put("keymaps/.scheme-lock/new-a","half");put("keymaps/.scheme-lock/record",PKG " 1 1\n");
+  assert(run("",&m,name)==1&&!strcmp(get(ACTIVE_FILE),P_B)&&!exists("keymaps/.scheme-lock"));
+  /* ...but never one whose "ready" says files may be half replaced. */
   put(ACTIVE_FILE,P_A);put(LIBRARY_FILE,library);
   assert(!mkdir("keymaps/.scheme-lock",0700));put("keymaps/.scheme-lock/pid","2147483646 1 " GEN "\n");put("keymaps/.scheme-lock/ready","ready");
   assert(run("",&m,name)==-1&&!strcmp(get(ACTIVE_FILE),P_A)&&exists("keymaps/.scheme-lock/ready"));
@@ -255,6 +261,11 @@ static void test_hotkey(void) {
     assert(leaked==seen+2&&!keymap_switch_task);
   }
   keyboard.keyboard_mods=0;keymap_io_poll();assert(!strcmp(get(ACTIVE_FILE),P_A));
+  /* Controls that use Ctrl or Shift keep the chord for the game. */
+  {int kept=app.hints->model.points[0].key;const int mods[]={29,97,42,54};
+   for(unsigned i=0;i<4;++i){app.hints->model.points[0].key=mods[i];keyboard.keyboard_mods=5;seen=leaked;tap(16);
+     assert(leaked==seen+2&&!keymap_switch_task);}
+   app.hints->model.points[0].key=kept;keyboard.keyboard_mods=0;}
   /* One scheme only: says so, changes nothing. */
   put(LIBRARY_FILE,HEAD "default\",\"schemes\":[" SCHEME("default","Default",J_A) "]}");
   hotkey();assert(keymap_switch_task==7);keymap_io_poll();

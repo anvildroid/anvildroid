@@ -1353,14 +1353,23 @@ function showContextMenu(e, pkg, label, runtimeId = 'default', user = 0) {
   if (pkg !== 'org.anvildroid.desktop' && !managedApp?.clone) {
     // The left button as a finger is what most games with key controls need;
     // it is one click here rather than a dialog away.
+    // The item is in the menu from the start and only comes to life when its
+    // state is known: a late reply must not move the items under the pointer.
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'ctx-item';
+    item.textContent = 'Mouse as touch';
+    item.setAttribute('role', 'menuitemcheckbox');
+    item.disabled = true;
+    [...menu.children].find(button => button.textContent === 'Edit controls')?.insertAdjacentElement('afterend', item);
+    {
+      const rect = menu.getBoundingClientRect();
+      menu.style.top = `${Math.max(4, Math.min(e.clientY, window.innerHeight - rect.height - 4))}px`;
+    }
     controllerRequest({op:'compatibility_get', id:runtimeId, package:pkg}).then(report => {
       const setting = report?.settings?.mouse_as_touch, wifi = report?.settings?.fake_wifi;
       if (activeMenu !== menu || typeof report?.revision !== 'string' || typeof setting?.effective !== 'boolean' || typeof wifi?.explicit !== 'boolean') return;
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'ctx-item';
       item.textContent = setting.effective ? '✓ Mouse as touch' : 'Mouse as touch';
-      item.setAttribute('role', 'menuitemcheckbox');
       item.setAttribute('aria-checked', String(setting.effective));
       item.title = setting.inherited ? 'Turned on for every app of this device.' : 'The left mouse button acts as a finger in this app.';
       item.disabled = !!(setting.inherited || pendingLaunch || pendingAppAction);
@@ -1373,10 +1382,6 @@ function showContextMenu(e, pkg, label, runtimeId = 'default', user = 0) {
           showAppToast(`Mouse as touch ${enable ? 'on' : 'off'} for ${label}. Stop and reopen the app.`, 'success');
         } catch (error) { showAppToast(String(error), 'error'); }
       });
-      const edit = [...menu.children].find(button => button.textContent === 'Edit controls');
-      edit?.insertAdjacentElement('afterend', item);
-      const rect = menu.getBoundingClientRect();
-      menu.style.top = `${Math.max(4, Math.min(e.clientY, window.innerHeight - rect.height - 4))}px`;
     }).catch(error => console.debug('Cannot read compatibility', error));
     tauriInvoke('has_app_shortcut', {runtimeId, package:pkg}).then(exists => {
       // A late reply must never add an action to a different app's menu.

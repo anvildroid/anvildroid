@@ -25,7 +25,7 @@ test('remove option appears only for existing shortcut and targets the selected 
  const {ctx,calls,pending,items}=setup();const runtime='r-'+'a'.repeat(32);
  ctx.showContextMenu({clientX:10,clientY:780},'com.example.game','Game',runtime);
  // The editor is reachable from the app menu, next to Compatibility.
- assert.equal(items()[items().indexOf('Compatibility…')-1],'Edit controls');
+ assert.deepEqual(items().slice(items().indexOf('Edit controls'),items().indexOf('Compatibility…')+1),['Edit controls','Mouse as touch','Compatibility…']);
  assert.ok(!items().includes('Remove menu shortcut'));
  assert.equal(calls[0].cmd,'has_app_shortcut');assert.equal(calls[0].args.runtimeId,runtime);
  pending[0].resolve(true);await flush();
@@ -74,9 +74,12 @@ test('Mouse as touch is one click in the app menu and keeps the other setting',a
  const {ctx,requests,replies,toasts,items}=setup();const runtime='r-'+'b'.repeat(32);
  ctx.showContextMenu({clientX:10,clientY:10},'com.example.game','Game',runtime);
  assert.deepEqual(JSON.parse(JSON.stringify(requests[0])),{op:'compatibility_get',id:runtime,package:'com.example.game'});
- assert.ok(!items().some(text=>text.includes('Mouse as touch')));
- replies[0].resolve(compatibility(false));await flush();
+ // In place from the start, so a late reply moves nothing under the pointer; dead until its state is known.
  assert.equal(items()[items().indexOf('Edit controls')+1],'Mouse as touch');
+ const placed=ctx.activeMenu.children.find(c=>c.textContent==='Mouse as touch');assert.equal(placed.disabled,true);assert.equal(placed.events.click,undefined);
+ const order=items().join('|');
+ replies[0].resolve(compatibility(false));await flush();
+ assert.equal(items().join('|'),order);assert.equal(placed.disabled,false);
  ctx.activeMenu.children.find(c=>c.textContent==='Mouse as touch').events.click();
  assert.equal(ctx.activeMenu,null);
  assert.deepEqual(JSON.parse(JSON.stringify(requests[1])),{op:'compatibility_set',id:runtime,package:'com.example.game',revision:'a'.repeat(64),
@@ -99,7 +102,8 @@ test('Mouse as touch shows its state, cannot undo a device-wide setting, and ign
  ctx.showContextMenu({clientX:10,clientY:10},'com.example.one','One');
  ctx.showContextMenu({clientX:10,clientY:10},'com.example.two','Two');
  replies[0].resolve(compatibility(true));replies[1].resolve({settings:{}});await flush();
- assert.ok(!items().some(text=>text.includes('Mouse as touch')));
+ const dead=ctx.activeMenu.children.find(c=>c.textContent.includes('Mouse as touch'));
+ assert.equal(dead.textContent,'Mouse as touch');assert.equal(dead.disabled,true);assert.equal(dead.events.click,undefined);
  ({ctx,replies,items}=setup());
  ctx.showContextMenu({clientX:10,clientY:10},'org.anvildroid.desktop','Waydroid');
  assert.equal(replies.length,0);
