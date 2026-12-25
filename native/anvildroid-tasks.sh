@@ -20,6 +20,12 @@ wait_tick() {
 }
 # Close only a root stack containing exactly the requested task/package. Never
 # force-stop a package or remove a shared/home stack to emulate a window close.
+# Managed devices copy the helper into Android's data; System Waydroid ships
+# it in the vendor overlay, without it no window could be closed there.
+runtime_jar() {
+    jar=/data/local/tmp/anvildroid-shutdown.jar
+    [ -f "$jar" ] || jar=/vendor/framework/anvildroid-shutdown.jar
+}
 close_one_task() {
     wanted=$1 package=$2
     case "$wanted" in ''|*[!0-9]*|0) return 2;; esac
@@ -27,7 +33,8 @@ close_one_task() {
     # Android 16 groups freeform apps under one desktop root. Remove only the
     # verified leaf task; removing its root would close the other apps too.
     if [ "$(getprop ro.build.version.sdk)" -ge 36 ] 2>/dev/null; then
-        CLASSPATH=/data/local/tmp/anvildroid-shutdown.jar app_process /system/bin org.anvildroid.runtime.RuntimeTask "$wanted" "$package"
+        runtime_jar
+        CLASSPATH=$jar app_process /system/bin org.anvildroid.runtime.RuntimeTask "$wanted" "$package"
         return $?
     fi
     cmd activity stack list > close-check.tmp || return 3
@@ -241,7 +248,8 @@ while true; do
             case "$epoch" in
                 ''|*[!a-f0-9]*) ;;
                 *) if [ "${#epoch}" -eq 32 ]; then
-                    CLASSPATH=/data/local/tmp/anvildroid-shutdown.jar timeout -s KILL 8 app_process /system/bin org.anvildroid.runtime.RuntimePresentation leave "$epoch"
+                    runtime_jar
+                    CLASSPATH=$jar timeout -s KILL 8 app_process /system/bin org.anvildroid.runtime.RuntimePresentation leave "$epoch"
                     result=$?
                 fi ;;
             esac
