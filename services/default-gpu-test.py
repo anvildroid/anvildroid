@@ -99,10 +99,36 @@ class DefaultDrmTests(unittest.TestCase):
         self.assertEqual([p.name for p in self.integration.dri.iterdir()], ['renderD129'])
 
     def test_mesa_mount_does_not_create_nvidia_devices(self):
+        self.integration.dri_node = None
         self.integration.mount({}, 'images', {'user_id': '1000'})
         self.integration.original_mount.assert_called_once()
         self.create.assert_not_called()
         self.assertIsNone(self.integration.dri)
+
+    def test_mesa_mount_exposes_only_the_selected_gpu(self):
+        container = self.root / 'lxc/waydroid'
+        container.mkdir(parents=True)
+        config = container / 'config_session'
+        config.write_text('existing=session\n')
+        self.integration.tools.config = SimpleNamespace(defaults={'lxc': str(container.parent)})
+        self.integration.mount({}, 'images', {'user_id': '1000'})
+        self.assertEqual(config.read_text(), 'existing=session\n'
+                         f'lxc.mount.entry = {self.integration.dri} dev/dri none bind,ro,dev,create=dir 0 0\n')
+        self.assertEqual([p.name for p in self.integration.dri.iterdir()], ['renderD129'])
+
+    def test_session_render_node_is_the_one_stock_waydroid_selects(self):
+        choose = Mock(return_value=('/dev/dri/renderD129', '/dev/dri/card2'))
+        self.integration.tools.helpers.gpu = SimpleNamespace(getDriNode=choose)
+        self.assertEqual(self.integration.session_render_node('args'), '/dev/dri/renderD129')
+        choose.assert_called_once_with('args')
+        for answer in (('', ''), ('/dev/dri/card2', ''), ('/tmp/renderD129', ''), (None, None), ()):
+            choose.return_value = answer
+            with self.subTest(answer=answer):
+                self.assertIsNone(self.integration.session_render_node('args'))
+        choose.side_effect = OSError('The specified drm_device does not exist')
+        self.assertIsNone(self.integration.session_render_node('args'))
+        del self.integration.tools.helpers.gpu
+        self.assertIsNone(self.integration.session_render_node('args'))
 
     def test_failed_creation_is_cleaned_and_next_generation_gets_a_fresh_directory(self):
         self.create.side_effect = OSError('fixture mknod failure')

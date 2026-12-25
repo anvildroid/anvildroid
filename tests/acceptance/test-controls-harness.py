@@ -341,9 +341,18 @@ class Safety(unittest.TestCase):
             return f'AnvilTouchProbe: 1 ACTION_{action} id=0({x},90.0) tool=FINGER(1) activeAfter=1'
         probe.assert_look_rebase([row('MOVE',80),row('UP',80),row('DOWN',50)],50,90)
         probe.assert_look_rebase([row('UP',80),row('DOWN',50)],50,90)
+        # The rest of the motion continues from the centre, region after region.
+        self.assertEqual(probe.assert_look_rebase([row('MOVE',80),row('UP',80),row('DOWN',50),row('MOVE',70)],50,90),1)
+        self.assertEqual(probe.assert_look_rebase([row('MOVE',80),row('UP',80),row('DOWN',50),row('MOVE',80),
+                                                   row('UP',80),row('DOWN',50),row('MOVE',55)],50,90),2)
         for rows in ([row('MOVE',80),row('MOVE',50),row('UP',50),row('DOWN',50)],
                      [row('UP',80),row('MOVE',50),row('DOWN',50)],
-                     [row('UP',80),row('DOWN',60)]):
+                     [row('UP',80),row('DOWN',60)],
+                     [row('MOVE',80),row('UP',80),row('DOWN',50),row('MOVE',40)],
+                     [row('MOVE',80),row('UP',80),row('DOWN',50),row('UP',50)],
+                     [row('MOVE',80),row('UP',80),row('DOWN',50),row('DOWN',50)],
+                     [row('MOVE',60),row('MOVE',80)],
+                     [row('UP',80),row('DOWN',50)]*9):
             with self.subTest(rows=rows),self.assertRaises(RuntimeError):probe.assert_look_rebase(rows,50,90)
 
     def test_v4_profile_preserves_contract_and_scope(self):
@@ -358,24 +367,161 @@ class Safety(unittest.TestCase):
             with self.subTest(rows=rows),self.assertRaises(RuntimeError):probe.v4_profile('r-fixture',rows)
         with self.assertRaises(RuntimeError):probe.v4_point(unrecognized=1)
 
-    def test_editor_click_targets_follow_compact_and_full_layout(self):
+    # The numbers below were printed by the C layout functions themselves
+    # (native/bridge/keymap-editor-ui.h at the redesign commit) for the same
+    # window sizes; they move only when that layout does.
+    def test_editor_click_targets_follow_redesigned_top_bar(self):
+        # keymap_bar_layout(): Undo, Redo, Try, Help, Cancel, Save right-aligned
+        # in a 28 px bar; keymap_strip_layout(): the "+ Add" tab below it.
         compact=probe.editor_targets(448,670)
-        self.assertEqual(compact['add'],(201,27))
-        self.assertEqual(compact['save'],(333,57))
-        self.assertEqual(compact['cancel'],(399,57))
-        self.assertEqual(compact['bind_key'],(302,111))
+        self.assertEqual(probe.editor_bar(448),dict(save=(396,3,46,22),cancel=(342,3,50,22),help=(298,3,40,22),
+                                                    **{'try':(261,3,33,22)},redo=(214,3,43,22),undo=(165,3,45,22)))
+        self.assertEqual(compact,dict(save=(419,14),cancel=(367,14),help=(318,14),**{'try':(277,14)},
+                                      redo=(235,14),undo=(187,14),add=(416,47)))
         portrait=probe.editor_targets(464,824)
-        self.assertEqual(portrait['add'],(217,27))
-        self.assertEqual(portrait['save'],(349,57))
-        self.assertEqual(portrait['cancel'],(415,57))
-        self.assertEqual(portrait['bind_key'],(318,111))
+        self.assertEqual(portrait['save'],(435,14));self.assertEqual(portrait['cancel'],(383,14))
+        self.assertEqual(portrait['try'],(293,14));self.assertEqual(portrait['add'],(432,47))
         full=probe.editor_targets(900,700)
-        self.assertEqual(full['add'],(653,27))
-        self.assertEqual(full['bind_key'],(754,111))
-        self.assertEqual(full['save'],(785,57))
-        self.assertEqual(full['cancel'],(851,57))
+        self.assertEqual(full['save'],(871,14));self.assertEqual(full['cancel'],(819,14))
+        self.assertEqual(full['undo'],(639,14));self.assertEqual(full['add'],(868,47))
+        # The old inspector rows are gone from the redesign: a script that
+        # still asks for them must fail loudly, not click the game.
+        for name in ('bind_key','tap','capture','palette_basic','remove','clone'):
+            self.assertNotIn(name,compact)
         for dimensions in [(200,700),(448,300)]:
             with self.assertRaises(RuntimeError):probe.editor_targets(*dimensions)
+
+    def test_editor_layout_switches_to_classic_panel_below_420x300(self):
+        # keymap_modern(): w>=420&&h>=300.
+        self.assertTrue(probe.editor_modern(420,300));self.assertTrue(probe.editor_modern(448,670))
+        self.assertFalse(probe.editor_modern(419,700));self.assertFalse(probe.editor_modern(448,299))
+        # keymap_layout() at 400x500, the classic 276 px panel.
+        classic=probe.editor_classic(400,500)
+        self.assertEqual(classic['panel'],(116,8,276,484))
+        self.assertEqual((classic['add'],classic['undo'],classic['redo'],classic['try']),
+                         ((122,14,63,26),(188,14,63,26),(254,14,63,26),(320,14,63,26)))
+        self.assertEqual((classic['clone'],classic['remove'],classic['save'],classic['cancel']),
+                         ((122,44,63,26),(188,44,63,26),(254,44,63,26),(320,44,63,26)))
+        self.assertEqual(classic['rows'][:3],[(122,98,264,26),(122,126,264,26),(122,154,264,26)])
+        self.assertEqual(len(classic['rows']),12)
+        self.assertEqual((classic['toggle'],classic['detach'],classic['status']),
+                         ((340,462,46,24),(326,72,60,24),(12,458,92,30)))
+        self.assertEqual(probe.editor_classic(400,500,hidden=True),
+                         dict(toggle=(12,12,60,26),rows=[],save=(76,12,60,26),cancel=(140,12,64,26),status=(12,458,376,30)))
+        self.assertEqual(probe.editor_classic(900,700)['toggle'],(12,12,60,26))
+        targets=probe.editor_targets(400,500)
+        self.assertEqual(targets['add'],(153,27));self.assertEqual(targets['save'],(285,57))
+        self.assertEqual(targets['cancel'],(351,57));self.assertEqual(targets['bind_key'],(254,111))
+        self.assertEqual(targets['tap'],(254,139));self.assertEqual(targets['capture'],targets['tap'])
+        self.assertEqual(targets['toggle'],(363,474));self.assertEqual(targets['detach'],(356,84))
+        self.assertEqual(probe.editor_canvas_right(400,500),116)
+        self.assertEqual(probe.editor_canvas_right(448,670),448)
+        self.assertEqual(probe.editor_status(448,670),(8,638,432,24))
+        self.assertEqual(probe.editor_status(400,500),(12,458,92,30))
+
+    def test_editor_palette_strip_and_right_click_grid(self):
+        # keymap_strip_layout()/keymap_strip_cell()
+        self.assertEqual(probe.editor_strip(448,670),dict(open=False,cols=1,tab=(390,34,52,26)))
+        strip=probe.editor_strip(448,670,True)
+        self.assertEqual((strip['cols'],strip['rows'],strip['total']),(1,11,15))
+        self.assertEqual((strip['box'],strip['tab']),((360,32,84,612),(416,35,24,22)))
+        self.assertEqual((strip['up'],strip['down'],strip['detach']),((364,588,36,22),(404,588,36,22),(364,614,76,24)))
+        self.assertEqual(probe.editor_strip_cell(strip,'tap'),(364,60,74,46))
+        self.assertEqual(probe.editor_strip_cell(strip,'camera'),(364,204,74,46))
+        with self.assertRaises(RuntimeError):probe.editor_strip_cell(strip,'starter_wasd_tap')
+        tall=probe.editor_strip(464,824,True)
+        self.assertEqual((tall['rows'],tall['box'],tall['detach']),(15,(376,32,84,778),(380,780,76,24)))
+        self.assertNotIn('up',tall)
+        wide=probe.editor_strip(900,700,True)
+        self.assertEqual((wide['cols'],wide['rows'],wide['box'],wide['detach']),(2,8,(736,32,160,442),(740,444,152,24)))
+        self.assertEqual(probe.editor_strip_cell(wide,'camera'),(816,108,74,46))
+        short=probe.editor_strip(700,420,True)
+        self.assertEqual((short['rows'],short['up'],short['detach']),(6,(540,348,74,22),(540,374,152,24)))
+        # keymap_menu_layout()/keymap_menu_cell(): beside the click, flipped at edges.
+        self.assertEqual(len(probe.EDITOR_PALETTE),15)
+        menu=probe.editor_menu(448,670,82,522)
+        self.assertEqual(menu,(92,264,236,248))
+        self.assertEqual(probe.editor_menu_cell(menu,'tap'),(96,268,74,46))
+        self.assertEqual(probe.editor_menu_cell(menu,'zoom'),(172,364,74,46))
+        self.assertEqual(probe.editor_menu(448,670,224,335),(4,345,236,248))
+        self.assertEqual(probe.editor_menu(448,670,438,40),(192,50,236,248))
+        self.assertEqual(probe.editor_menu(448,670,120,301),(130,311,236,248))
+
+    def test_editor_selected_control_boxes_and_settings_popup(self):
+        # keymap_affordance(): delete box top right, gear lower right.
+        self.assertEqual(probe.editor_affordance(448,670,82,522),(101,481,24,24))
+        self.assertEqual(probe.editor_affordance(448,670,82,522,gear=True),(101,539,24,24))
+        self.assertEqual(probe.editor_affordance(448,670,438,40),(395,30,24,24))
+        self.assertEqual(probe.editor_affordance(448,670,438,40,gear=True),(395,57,24,24))
+        self.assertEqual(probe.editor_affordance(448,670,20,650,gear=True),(39,644,24,24))
+        # keymap_point_hit_ex(): label {cx-24,cy-11,48,22} over a 28 px disc.
+        kx,ky=probe.editor_key_point(82,522);bx,by=probe.editor_body_point(82,522)
+        self.assertTrue(abs(kx-82)<24 and abs(ky-522)<11)
+        self.assertTrue(by-522>=11 and (bx-82)**2+(by-522)**2<=28**2 and bx<82+19)
+        # keymap_popup_layout() for a Tap (Key, Type, Duration, More...).
+        popup=probe.editor_popup(448,670,82,522,4)
+        self.assertEqual((popup['box'],popup['close']),((130,496,236,128),(340,498,24,22)))
+        self.assertEqual(popup['rows'],[(136,522,224,22),(136,546,224,22),(136,570,224,22),(136,594,224,22)])
+        self.assertEqual(probe.editor_popup(448,670,438,40,4)['box'],(154,32,236,128))
+        self.assertEqual(probe.editor_popup(448,670,20,650,5)['box'],(68,514,236,152))
+        self.assertEqual(probe.editor_popup(448,670,82,522,4,strip_open=True)['box'],(4,348,236,128))
+        with self.assertRaises(RuntimeError):probe.editor_popup(400,500,82,300,4)
+        # keymap_popup_delta(): previous on the first 22 px of the 110 px
+        # value area, next on its last 22 px.
+        row=popup['rows'][1]
+        self.assertEqual(probe.editor_popup_point(row,'previous'),(261,557))
+        self.assertEqual(probe.editor_popup_point(row,'value'),(305,557))
+        self.assertEqual(probe.editor_popup_point(row,'next'),(349,557))
+        self.assertEqual(probe.editor_setting_clicks(448,670,(82,522),'tap','type'),(((82,522),'3'),(305,557),(349,557)))
+        # Classic panel: select on the body, inspector row, right 32 px steps.
+        self.assertEqual(probe.editor_setting_clicks(400,500,(60,300),'tap','type'),(((60,320),'1'),(254,139),(370,139)))
+        # keymap_confirm_layout()
+        self.assertEqual(probe.editor_confirm(448,670),
+                         dict(box=(74,297,300,76),discard=(82,337,138,28),keep=(228,337,138,28)))
+        self.assertEqual(probe.editor_confirm(300,704)['keep'],(154,354,130,28))
+
+    def test_editor_settings_rows_follow_popup_and_inspector_order(self):
+        # keymap_inspector_fields() / keymap_popup_fields(), with the Label row.
+        self.assertTrue(probe.EDITOR_LABEL_ROW)
+        self.assertEqual(probe.editor_inspector_rows('tap'),['key','type','duration','label'])
+        self.assertEqual(probe.editor_inspector_rows('tap',hold=True,mouse=True),['key','type','drag','label'])
+        self.assertEqual(probe.editor_popup_rows('tap'),['key','type','duration','more'])
+        self.assertEqual(probe.editor_popup_rows('tap',hold=True),['key','type','more'])
+        self.assertEqual(probe.editor_popup_rows('tap',more=True),['key','type','duration','label','copy','more'])
+        self.assertEqual(probe.editor_inspector_rows('camera'),
+                         ['key','lock','area_width','area_height','sensitivity','up_down','invert','label'])
+        self.assertEqual(probe.editor_popup_rows('camera'),['key','sensitivity','invert','more'])
+        self.assertEqual(probe.editor_popup_rows('camera',more=True),
+                         ['key','sensitivity','invert','label','lock','area_width','area_height','up_down','copy','more'])
+        self.assertEqual(probe.editor_popup_rows('camera',more=True,activation=1)[4:6],['lock','cursor_key'])
+        with self.assertRaises(RuntimeError):probe.editor_popup_rows('joystick')
+        with patch.object(probe,'EDITOR_LABEL_ROW',False):
+            # The redesign commit itself: no Label row anywhere.
+            self.assertEqual(probe.editor_inspector_rows('tap'),['key','type','duration'])
+            self.assertEqual(probe.editor_popup_rows('camera',more=True),
+                             ['key','sensitivity','invert','lock','area_width','area_height','up_down','copy','more'])
+
+    def test_add_tab_steps_down_past_a_control_in_its_corner(self):
+        # keymap_strip_layout(), closed: tab {w-58,34,52,26}, y=cy+34 past a
+        # control whose centre is within 30 px, back to 34 near the bottom.
+        self.assertEqual(probe.editor_marker((0,32768,65535),448,670),(224,669))
+        self.assertEqual(probe.editor_strip(448,670,controls=[(301,327),(355,510)])['tab'],(390,34,52,26))
+        self.assertEqual(probe.editor_strip(448,670,controls=[(408,50)])['tab'],(390,84,52,26))
+        self.assertEqual(probe.editor_strip(448,670,controls=[(408,50),(418,110)])['tab'],(390,144,52,26))
+        self.assertEqual(probe.editor_strip(448,670,controls=[(359,50)])['tab'],(390,34,52,26))
+        self.assertEqual(probe.editor_strip(448,670,controls=[(408,50),(408,95),(408,140),(408,620)])['tab'][1],174)
+        self.assertEqual(probe.editor_strip(448,100,controls=[(408,50)])['tab'],(390,34,52,26))
+        self.assertEqual(probe.editor_targets(448,670,controls=[(408,50)])['add'],(416,97))
+
+    def test_game_camera_setup_reaches_lock_row_through_more(self):
+        # probe-luanti-game.py configure_capture(): the camera at 45000,30000.
+        w,h=448,670;marker=(round(45000*(w-1)/65535),round(30000*(h-1)/65535))
+        self.assertEqual(marker,(307,306))
+        short=probe.editor_popup_rows('camera')
+        self.assertEqual(probe.editor_centre(probe.editor_popup(w,h,*marker,len(short))['rows'][short.index('more')]),(141,389))
+        self.assertEqual(probe.editor_setting_clicks(w,h,marker,'camera','lock',more=True)[2],(242,413))
+        with patch.object(probe,'EDITOR_LABEL_ROW',False):
+            self.assertEqual(probe.editor_setting_clicks(w,h,marker,'camera','lock',more=True)[2],(242,389))
 
     def test_editor_attachment_requires_exact_scoped_app_geometry(self):
         row='AnvilKeymapOverlay: attached waydroid.anvildroid.r-fixture.org.anvildroid.touchprobe origin=0,0 size=448x670'

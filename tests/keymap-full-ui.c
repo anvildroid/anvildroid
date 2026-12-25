@@ -109,6 +109,8 @@ int main(void) {
   assert(!mkdir("keymaps/.scheme-lock",0700));
   frame.menu_open=1;csd_menu_activate(&frame,0);keymap_io_poll();
   assert(!canvas.overlay);
+  /* The refusal is not silent: the window says why, on its own markers. */
+  assert(canvas.hints&&canvas.hints->passive==1&&canvas.hints->notice_ticks>0&&strstr(canvas.hints->notice,"in use"));
   int marker=open("keymap-editing",PROFILE_NOFOLLOW|PROFILE_CLOEXEC);assert(marker<0);
   assert(!rmdir("keymaps/.scheme-lock"));
   /* Cancel and a Save after Undo preserve exact imported V1 bytes. */
@@ -144,7 +146,42 @@ int main(void) {
   assert(!strcmp(canvas.overlay->package,"com.android.launcher3"));
   keymap_overlay_destroy(&canvas);
   task_count=0;keymap_canvas_bounds(&canvas);assert(!canvas.has_bounds);
+  /* F2 where no single app owns the window: a message-only layer says so and
+   * then removes itself. It is never treated as a controls profile. */
+  assert(!canvas.hints);
+  keymap_key(&keyboard,0,1,1,60,1);keymap_key(&keyboard,0,1,1,60,0);
+  assert(!canvas.overlay&&!keymap_shortcut_task&&canvas.hints&&canvas.hints->passive==2&&!canvas.hints->model.count);
+  assert(strstr(canvas.hints->notice,"cannot be edited"));
+  for(int i=0;i<60&&canvas.hints;++i)keymap_io_poll();
+  if(canvas.hints){assert(canvas.hints->close_pending);keymap_overlay_sync(&canvas,0,0,1000,600);}
+  assert(!canvas.hints);
   objects=0;
+  /* The editor's title names the selected scheme from the controller's
+   * sidecar; no sidecar is the one default scheme. */
+  {
+    char name[49];int names=open("keymaps",PROFILE_DIRECTORY|PROFILE_NOFOLLOW|PROFILE_CLOEXEC);assert(names>=0);
+    keymap_scheme_name(names,"org.test.app",name,sizeof(name));assert(!strcmp(name,"Default"));
+    static const char *cases[][2]={
+      {"{\"version\":1,\"runtime\":\"r-test\",\"package\":\"org.test.app\",\"selected\":\"s-2\",\"schemes\":[{\"id\":\"default\",\"name\":\"Default\",\"profile\":\"\",\"reference\":null},{\"id\":\"s-2\",\"name\":\"Ranked \\\"solo\\\"\",\"profile\":\"\",\"reference\":null}]}","Ranked \"solo\""},
+      {"{\"selected\":\"default\",\"schemes\":[{\"id\":\"default\",\"name\":\"Tr\\u1eadn \\u0041\",\"profile\":\"\"}]}","Tr?n A"}, /* one font, ASCII only */
+      {"{\"selected\":\"gone\",\"schemes\":[{\"id\":\"default\",\"name\":\"Default\"}]}",""},
+      {"{\"selected\":\"BAD ID\",\"schemes\":[]}",""},
+      {"not json",""},
+      {"{\"selected\":\"default\",\"schemes\":[{\"id\":\"default\",\"name\":\"cut off",""}};
+    for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);++i){
+      int fd=open("keymaps/.schemes-org.test.app",1|01000|PROFILE_CREAT|PROFILE_NOFOLLOW|PROFILE_CLOEXEC,0600);assert(fd>=0);
+      assert(write(fd,cases[i][0],strlen(cases[i][0]))==(long)strlen(cases[i][0]));close(fd);
+      memset(name,'x',sizeof(name));keymap_scheme_name(names,"org.test.app",name,sizeof(name));
+      assert(!strcmp(name,cases[i][1]));
+    }
+    /* A long name is cut to what the title can hold, never overrun. */
+    int fd=open("keymaps/.schemes-org.test.app",1|01000|PROFILE_NOFOLLOW|PROFILE_CLOEXEC);assert(fd>=0);
+    char big[256];int length=snprintf(big,sizeof(big),"{\"selected\":\"default\",\"schemes\":[{\"id\":\"default\",\"name\":\"%0100d\"}]}",7);
+    assert(write(fd,big,(unsigned long)length)==length);close(fd);
+    keymap_scheme_name(names,"org.test.app",name,sizeof(name));assert(strlen(name)==sizeof(name)-1);
+    for(const char *c=name;*c;++c)assert(*c>=32&&*c<=126);
+    close(names);assert(!unlinkat(-100,"keymaps/.schemes-org.test.app",0));
+  }
   assert(!unlinkat(-100,"keymaps/org.test.app",0));assert(!rmdir("keymaps"));
   keymap_io_poll();
   assert(!unlinkat(-100,"keymap-scheme-protocol",0));

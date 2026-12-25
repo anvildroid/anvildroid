@@ -161,22 +161,30 @@ def finger_samples(lines):
     return samples
 
 def assert_look_rebase(lines,center_x,center_y):
+    # A motion that leaves the camera region drags the finger to the region's
+    # edge, lifts it there, lands it on the authored centre and carries on with
+    # the rest of the same motion: once for every region the motion is long (at
+    # most eight in one event). Returns the number of lifts.
     samples=finger_samples(lines)
     actions=[sample[0] for sample in samples]
-    require(actions.count('UP')==1 and actions.count('DOWN')==1,
-            'Look edge requires exactly one lift and restart')
-    up=actions.index('UP')
-    require(up+1<len(actions) and actions[up+1]=='DOWN',
-            'Look edge inserted motion between UP and center DOWN')
-    require(all(action=='MOVE' for action in actions[:up]),
-            'Look edge emitted unexpected events before lifting')
-    require(up+2==len(actions),'Look edge emitted unexpected events after restart')
-    require(abs(samples[up+1][2]-center_x)<=2 and abs(samples[up+1][3]-center_y)<=2,
-            'Look did not restart at authored center')
-    # This scenario crosses the right edge: any pre-lift movement must keep
-    # moving right, never drag back to center before lifting.
-    require(all(samples[index][2]>=samples[index-1][2]-1 for index in range(1,up+1)),
-            'Look edge emitted reverse motion before lifting')
+    lifts=actions.count('UP')
+    require(1<=lifts<=8 and actions.count('DOWN')==lifts,
+            'Look edge requires one restart for every lift')
+    require(all(action in ('MOVE','UP','DOWN') for action in actions),
+            'Look edge emitted unexpected events')
+    for index,action in enumerate(actions):
+        if action=='UP':
+            require(index+1<len(actions) and actions[index+1]=='DOWN',
+                    'Look edge inserted motion between UP and center DOWN')
+        if action=='DOWN':
+            require(index>0 and actions[index-1]=='UP','Look edge restarted without lifting')
+            require(abs(samples[index][2]-center_x)<=2 and abs(samples[index][3]-center_y)<=2,
+                    'Look did not restart at authored center')
+        # This scenario crosses the right edge: every drag keeps moving right,
+        # before a lift and after a restart, never back towards the centre.
+        if action!='DOWN' and index>0:
+            require(samples[index][2]>=samples[index-1][2]-1,'Look edge emitted reverse motion')
+    return lifts
 
 def editor_attachment(lines,runtime,interactive=True):
     # Android app_id can be the bare package; logs come only from the
@@ -210,15 +218,267 @@ def editor_frame(geometry,host_w,host_h,nested):
             'Editor rectangle does not cover a raw content axis')
     return frame
 
-def editor_targets(w,h):
+# ---- Controls editor geometry ---------------------------------------------
+# One Python port of the layout code in native/bridge/keymap-editor-ui.h, shared
+# by every acceptance script (they reach it through this module or through the
+# context dict handed to exercise()). Each function names the C function it
+# mirrors; rectangles are (x,y,w,h) in editor content pixels, exactly as the C
+# structs hold them. When the C layout changes, change the matching function
+# here and the numbers pinned in test-controls-harness.py; tests/
+# keymap-editor-ui.c pins the C side.
+
+# keymap_bar_layout() sizes each top-bar button as keymap_text_width(label,1)+16.
+# keymap_text_width(label,1) is menu_text_width(label,11): the summed glyph
+# advances of menu_glyphs_11 in native/bridge/menu-font-data.h. Right to left,
+# in the order of its names[] array; Save is always measured as "Save*".
+EDITOR_BAR_TEXT=(('save',30),('cancel',34),('help',24),('try',17),('redo',27),('undo',29))
+# keymap_palette_all[]: the cell order of the palette strip and right-click grid.
+EDITOR_PALETTE=('tap','repeat','joystick','camera','shoot','skill','swipe','zoom','macro',
+                'hold','aim','mouse_touch','walk','starter_shooter','starter_wasd_tap')
+
+def editor_modern(w,h):
+    # keymap_modern(): w>=420&&h>=300 gets the redesigned chrome (top bar, Add
+    # tab, popups); smaller windows and the detached tools window keep the
+    # classic 276 px side panel.
+    return w>=420 and h>=300
+
+def editor_centre(rect):
+    # Same point the C tests click: r.x+r.w/2, r.y+r.h/2.
+    return rect[0]+rect[2]//2,rect[1]+rect[3]//2
+
+def editor_bar(w):
+    # keymap_bar_layout(): bar {0,0,w,28}; x=w-6; per button bw=text+16,
+    # x-=bw, rect {x,3,bw,22}, x-=4.
+    bar={};x=w-6
+    for name,text in EDITOR_BAR_TEXT:
+        x-=text+16;bar[name]=(x,3,text+16,22);x-=4
+    return bar
+
+def editor_marker(row,w,h):
+    # Pixel centre of a profile row, rounded as keymap_marker_paint() and
+    # keymap_point_hit_ex() do: (nx*(w-1)+32767)/65535.
+    return (row[1]*(w-1)+32767)//65535,(row[2]*(h-1)+32767)//65535
+
+def editor_strip(w,h,opened=False,controls=()):
+    # keymap_strip_layout(): closed, only the "+ Add" tab {w-58,34,52,26}; it
+    # steps down (y=cy+34, up to four passes) past a control whose centre is
+    # within 30 px of it, and returns to y=34 when that would leave fewer than
+    # 40 px below it. `controls` are the pixel centres of the draft's controls
+    # (editor_marker()); without them the tab is where an uncrowded corner has it.
+    # Open, a strip of 76 px columns (two from 700 px width) with 48 px rows,
+    # Up/Down when the 15 cells do not fit, and Detach at its foot.
+    cols=2 if w>=700 else 1
+    if not opened:
+        x,y,tw,th=w-58,34,52,26
+        for _ in range(4):
+            moved=False
+            for cx,cy in controls:
+                if cx>=x-30 and y-30<=cy<=y+th+30:y=cy+34;moved=True
+            if not moved:break
+        if y+th>h-40:y=34
+        return dict(open=False,cols=cols,tab=(x,y,tw,th))
+    sw=cols*76+8;room=h-36-28-30
+    total=(len(EDITOR_PALETTE)+cols-1)//cols;rows=room//48
+    if rows<total:room-=26;rows=room//48
+    rows=max(1,min(rows,total));overflow=rows<total
+    box=(w-sw-4,32,sw,28+rows*48+(26 if overflow else 0)+30)
+    strip=dict(open=True,cols=cols,rows=rows,total=total,box=box,tab=(box[0]+sw-28,box[1]+3,24,22))
+    y=box[1]+28+rows*48;half=(sw-12)//2
+    if overflow:
+        strip.update(up=(box[0]+4,y,half,22),down=(box[0]+8+half,y,half,22));y+=26
+    strip['detach']=(box[0]+4,y,sw-8,24)
+    return strip
+
+def editor_strip_cell(strip,name,scroll=0):
+    # keymap_strip_cell(): {box.x+4+col*76, box.y+28+row*48, 74, 46}.
+    index=EDITOR_PALETTE.index(name);row=index//strip['cols']-scroll;col=index%strip['cols']
+    require(strip['open'] and 0<=row<strip['rows'],'Palette cell is not on the visible strip')
+    return strip['box'][0]+4+col*76,strip['box'][1]+28+row*48,74,46
+
+def editor_menu(w,h,ax,ay):
+    # keymap_menu_layout(): the 3x5 right-click grid, 10 px off the click,
+    # flipped at the right/bottom edge and kept below the top bar.
+    bw,bh=3*76+8,5*48+8;x,y=ax+10,ay+10
+    if x+bw>w-4:x=ax-10-bw
+    if x<4:x=4
+    if x+bw>w-4:x=w-4-bw
+    if y+bh>h-4:y=ay-10-bh
+    if y<32:y=32
+    if y+bh>h-4:y=h-4-bh
+    return x,y,bw,bh
+
+def editor_menu_cell(menu,name):
+    # keymap_menu_cell(): {box.x+4+index%3*76, box.y+4+index/3*48, 74, 46}.
+    index=EDITOR_PALETTE.index(name)
+    return menu[0]+4+index%3*76,menu[1]+4+index//3*48,74,46
+
+def editor_affordance(w,h,cx,cy,gear=False):
+    # keymap_affordance(): the selected control's delete box (top right) and,
+    # with gear, its settings box (lower right); 24x24, moved to the other side
+    # or inward at a window edge and under the top bar.
+    x=cx+19 if cx+43<=w else cx-43;top=cy-41;low=cy+17
+    if x<0:x=0
+    if top<30:
+        top=30 if h>=80 else 0
+        if low<top+26:low=top+26
+    if low>h-26:
+        low=h-26
+        if top>low-26:top=low-26
+    if top<0:top=0
+    return x,low if gear else top,24,24
+
+def editor_key_point(cx,cy):
+    # keymap_point_hit_ex() code 600: the key label {cx-24,cy-11,48,22} of a
+    # control that has one (not a Joystick, Right-click move or pointer
+    # control). A click on it selects the control and waits for a key.
+    return cx,cy
+
+def editor_body_point(cx,cy):
+    # keymap_point_hit_ex() code 200: inside the 28 px body disc but below the
+    # 22 px key label and left of the gear box (x from cx+19). A click here only
+    # selects the control; it does not start key capture.
+    return cx,cy+20
+
+def editor_popup(w,h,cx,cy,count,strip_open=False):
+    # keymap_popup_layout(): 236 px wide, a 26 px title and 24 px rows, right
+    # of the control (x=cx+48,y=cy-26), else left, else under or above it; kept
+    # left of an open palette strip, inside the window and below the top bar.
+    # count is what keymap_popup_fields() returns: the control's lead rows (up
+    # to three) plus "More...", or every setting plus Copy and "Less".
+    require(editor_modern(w,h),'Settings popup needs the redesigned editor')
+    rows=min((h-32-4-26-6)//24,16,count)
+    pw=236;ph=26+rows*24+6;x=cx+48;y=cy-26
+    right=editor_strip(w,h,True)['box'][0] if strip_open else w
+    if x+pw>right-4:x=cx-48-pw
+    if x<4:
+        x=cx-pw//2;y=cy+46
+        if y+ph>h-4:y=cy-46-ph
+    if x+pw>right-4:x=right-4-pw
+    if x<4:x=4
+    if y<32:y=32
+    if y+ph>h-4:y=h-4-ph
+    return dict(box=(x,y,pw,ph),close=(x+pw-26,y+2,24,22),
+                rows=[(x+6,y+26+i*24,pw-12,22) for i in range(rows)])
+
+def editor_popup_point(row,part='value'):
+    # keymap_popup_delta() and keymap_popup_row_paint(): the value area is the
+    # right 110 px of a row. Steppers and numbers step down on its first 22 px
+    # ('previous'), up on its last 22 px ('next'); the middle ('value') shows
+    # the value, toggles a switch, starts key capture or number typing.
+    x,y,w,h=row
+    return {'previous':x+w-110+11,'value':x+w-55,'next':x+w-11}[part],y+h//2
+
+def editor_confirm(w,h):
+    # keymap_confirm_layout(): "Discard unsaved changes?" centred, 76 px high.
+    # Scripts answer it with Enter (Discard) or Esc (Keep editing); the
+    # rectangles are here for pixel oracles.
+    bw=min(w-16,300);bh=76;each=(bw-24)//2;x=(w-bw)//2;y=(h-bh)//2
+    return dict(box=(x,y,bw,bh),discard=(x+8,y+bh-36,each,28),keep=(x+16+each,y+bh-36,each,28))
+
+def editor_classic(w,h,hidden=False):
+    # keymap_layout(): the classic side panel of small windows (below 420x300)
+    # and of the detached tools window. Two rows of four tools, then inspector
+    # or palette rows every 28 px.
+    layout=dict(toggle=(12,12,60,26),rows=[])
+    if hidden:
+        layout.update(save=(76,12,60,26),cancel=(140,12,64,26),status=(12,h-42,w-24,30))
+        return layout
+    pw=min(w-16,276);x=w-pw-8;small=h<200
+    y=12 if small else 14;rh=22 if small else 26;step=rh+4;nav_h=22 if small else 24
+    layout['panel']=(x,8,pw,h-16);unit=(pw-12)//4
+    for i,name in enumerate(('add','undo','redo','try','clone','remove','save','cancel')):
+        layout[name]=(x+6+i%4*unit,y+i//4*step,unit-3,rh)
+    top=y+2*step+(0 if small else 24);bottom=h-16-nav_h
+    if x>32:layout['status']=(12,h-42,x-24,30)
+    elif not small:
+        layout['status']=(x+6,h-48-nav_h,pw-12,30);bottom=layout['status'][1]-2
+    count=max(1,min((bottom-top)//28,16));rowh=max(12,min(bottom-top,28))
+    layout['rows']=[(x+6,top+i*28,pw-12,rowh-2) for i in range(count)]
+    compact=w<600 or h<420;nav=(pw-68)//2 if compact else (pw-16)//2
+    layout.update(up=(x+6,h-14-nav_h,nav,nav_h),down=(x+10+nav,h-14-nav_h,nav,nav_h))
+    if compact:layout['toggle']=(x+pw-52,h-14-nav_h,46,nav_h)
+    if not small:layout['detach']=(x+pw-66,72,60,24)
+    return layout
+
+def editor_canvas_right(w,h):
+    # First x the docked chrome covers at marker height: nothing in the
+    # redesign (the Add tab sits above y=60 and the strip opens only on
+    # request); the classic panel's left edge in a small window.
+    return w if editor_modern(w,h) else editor_classic(w,h)['panel'][0]
+
+def editor_status(w,h):
+    # keymap_status_rect() for the redesign: a pill {8,h-32,text+14,24} at the
+    # bottom left (two lines, {8,h-40,room,32}, only when the text is wider
+    # than the window). Classic layout: keymap_layout().status left of the panel.
+    if editor_modern(w,h):return 8,h-32,w-16,24
+    return editor_classic(w,h)['status']
+
+def editor_targets(w,h,controls=()):
+    """Click points (rect centres) of the docked editor for this window size.
+
+    Both layouts name save, cancel, try, undo, redo and add. The redesign adds
+    help; 'add' is its "+ Add" tab, which depends on `controls` as in
+    editor_strip(). The classic panel adds clone, remove, toggle, detach and
+    its first rows (bind_key, tap/capture, palette_basic).
+    """
     require(w>=330 and h>=420,'Unsupported editor layout')
-    pw=min(w-16,276);x=w-pw-8;unit=(pw-12)//4
-    targets={name:(x+6+column*unit+(unit-3)//2,14+row*30+13)
-             for name,column,row in [('add',0,0),('undo',1,0),('redo',2,0),('try',3,0),
-                                     ('clone',0,1),('remove',1,1),('save',2,1),('cancel',3,1)]}
-    targets.update(bind_key=(x+pw//2,111),tap=(x+pw//2,139),
-                   capture=(x+pw//2,139),palette_basic=(x+pw//2,111))
+    if editor_modern(w,h):
+        targets={name:editor_centre(rect) for name,rect in editor_bar(w).items()}
+        targets['add']=editor_centre(editor_strip(w,h,controls=controls)['tab'])
+        return targets
+    classic=editor_classic(w,h)
+    targets={name:editor_centre(classic[name]) for name in
+             ('add','undo','redo','try','clone','remove','save','cancel','toggle','detach')}
+    row0,row1=editor_centre(classic['rows'][0]),editor_centre(classic['rows'][1])
+    targets.update(bind_key=row0,palette_basic=row0,tap=row1,capture=row1)
     return targets
+
+# Every control's settings end with a Label row (KP_LABEL): last in the classic
+# inspector, first after the lead rows once "More..." is open. The redesign
+# commit (ccc04a5) had no such row; a bridge built from it needs False here.
+EDITOR_LABEL_ROW=True
+
+def editor_inspector_rows(kind,hold=False,mouse=False,activation=0):
+    # keymap_inspector_fields(), for the two kinds the scripts edit. A Tap
+    # loses Duration when its Type is Hold and gains Drag to aim on a mouse
+    # button; a Mouse camera gains Cursor key once it is not "While held".
+    if kind=='tap':
+        rows=['key','type']+([] if hold else ['duration'])+(['drag'] if hold and mouse else [])
+    elif kind=='camera':
+        rows=['key','lock']+(['cursor_key'] if activation else [])+['area_width','area_height','sensitivity','up_down','invert']
+    else:raise RuntimeError('Settings rows are ported for tap and camera only')
+    return rows+(['label'] if EDITOR_LABEL_ROW else [])
+
+def editor_popup_rows(kind,more=False,**state):
+    # keymap_popup_fields(): the kind's lead[] rows that exist, then with
+    # "More..." open the Label, the remaining settings and Copy, then the
+    # More/Less row itself.
+    lead={'tap':('key','type','duration'),'camera':('key','sensitivity','invert')}
+    fields=editor_inspector_rows(kind,**state)
+    rows=[name for name in lead[kind] if name in fields]
+    if more:
+        rows+=(['label'] if EDITOR_LABEL_ROW else [])
+        rows+=[name for name in fields if name not in lead[kind] and name!='label']+['copy']
+    return rows+['more']
+
+def editor_setting_clicks(w,h,marker,kind,name,more=False,**state):
+    """How to reach setting `name` of the `kind` control at `marker`.
+
+    Returns (open, value, step): `open` is the (point, xdotool button) that
+    selects the control and shows its settings, `value` the centre of the
+    row's value for pixel oracles, `step` the point that moves it to its next
+    choice. Redesign: right-click the control (keymap_overlay_button(), button
+    273 on a control) opens the popup with the rows of editor_popup_rows();
+    pass more=True once its "More..." row has been clicked. Classic panel:
+    selecting the control fills the inspector with editor_inspector_rows(),
+    each stepped on its right 32 px.
+    """
+    if editor_modern(w,h):
+        rows=editor_popup_rows(kind,more,**state)
+        row=editor_popup(w,h,marker[0],marker[1],len(rows))['rows'][rows.index(name)]
+        return (marker,'3'),editor_popup_point(row,'value'),editor_popup_point(row,'next')
+    row=editor_classic(w,h)['rows'][editor_inspector_rows(kind,**state).index(name)]
+    return (editor_body_point(*marker),'1'),editor_centre(row),(row[0]+row[2]-16,row[1]+row[3]//2)
 
 def require_capture_protocols(protocols):
     require(all(type(protocols.get(name)) is int and protocols[name]>=1 for name in
@@ -771,12 +1031,15 @@ def main():
         base=finger_samples(camera)[0]
         require(any(sample[2]>base[2]+1 and abs(sample[3]-base[3])<=2 for sample in finger_samples(delta)),
                 'Look did not apply positive horizontal displacement')
-        edge=v3_stage('v3-look-edge',v3_move(360,320),lambda rows:action_count(rows,'UP')==1 and action_count(rows,'DOWN')==1)
+        # One pointer jump may be several camera regions long: each crossing
+        # is a lift and a restart, all sent while that one motion is handled.
+        edge=v3_stage('v3-look-edge',v3_move(360,320),
+                      lambda rows:action_count(rows,'UP')>=1 and action_count(rows,'DOWN')==action_count(rows,'UP'),settle=.3)
         camera+=edge
         edge_samples=finger_samples(edge)
-        assert_look_rebase(edge,base[2],base[3])
+        restarts=assert_look_rebase(edge,base[2],base[3])
         camera+=v3_stage('v3-look-release',['keyup','l'],lambda rows:action_count(rows,'UP')==1)
-        v3_finish('v3-look-delta-rebase',camera,downs=2,peak=1)
+        v3_finish('v3-look-delta-rebase',camera,downs=1+restarts,peak=1)
         v3_stage('v3-combined-position',v3_move(220,320))
         combined=v3_stage('v3-combined-joystick',['keydown','w'],lambda rows:action_count(rows,'DOWN')==1)
         combined+=v3_stage('v3-combined-look',['keydown','l'],lambda rows:any('activeAfter=2' in row for row in observed(rows)))
@@ -827,28 +1090,65 @@ def main():
                 rows=v3_stage(label,['key','F2'],lambda lines:any('AnvilKeymapOverlay:' in line and 'attached ' in line for line in lines),settle=.2)
                 require(not observed(rows),'Opening editor leaked Android contact')
                 return editor_measure(label,rows)
-            def editor_click(label,geometry,top,point):
+            def editor_click(label,geometry,top,point,button='1',repeat=1):
+                # button is xdotool's: '1' left, '3' right (evdev 273, which
+                # keymap_overlay_button() turns into the palette on an empty
+                # spot and the settings popup on a control).
                 ox,oy,ew,eh=geometry;px,py=point
                 require(0<=px<ew and 0<=py<eh,'Editor click outside content')
-                rows=v3_stage(label,v3_move(top[0]+ox+px,top[1]+oy+py)+['click','1'],settle=.2)
+                press=['click',button] if repeat==1 else ['click','--repeat',str(repeat),'--delay','120',button]
+                rows=v3_stage(label,v3_move(top[0]+ox+px,top[1]+oy+py)+press,settle=.2)
                 require(not observed(rows),label+': editor click leaked Android input')
-                if point==editor_targets(ew,eh)['add']:
-                    # Tools opens a palette; choosing Basic arms placement.
-                    bx,by=editor_targets(ew,eh)['palette_basic']
-                    extra=v3_stage(label+'-basic',v3_move(top[0]+ox+bx,top[1]+oy+by)+['click','1'],settle=.2)
-                    require(not observed(extra),label+': palette click leaked Android input');rows+=extra
+                return rows
+            def editor_add_tap(label,geometry,top,point):
+                # keymap_overlay_button(), release on the game: two clicks on
+                # an empty spot within 400 ms and 8 px add a Tap there, already
+                # waiting for its key. The same in the redesign, the classic
+                # panel and on the canvas of detached tools, so no palette
+                # coordinates are needed. Never use it while another control
+                # waits for a key: that left press would be taken as its binding.
+                return editor_click(label,geometry,top,point,repeat=2)
+            def editor_key(label,*keys):
+                # Editor shortcuts (keymap_key()): Ctrl+Z undo, Ctrl+Y redo,
+                # Delete removes the selected control, Escape backs out one
+                # step. Delete and Ctrl would be taken as the binding while a
+                # control waits for its key, so bind or Escape first.
+                rows=v3_stage(label,[part for key in keys for part in ('key',key)],settle=.2)
+                require(not observed(rows),label+': editor key leaked Android input')
+                return rows
+            def editor_setting(label,geometry,top,marker,kind,name,**state):
+                # Show the settings of the control at `marker` and step one row.
+                (point,button),_,step=editor_setting_clicks(geometry[2],geometry[3],marker,kind,name,**state)
+                rows=editor_click(label+'-settings',geometry,top,point,button)
+                return rows+editor_click(label,geometry,top,step)
+            def editor_discard(label,asked=None):
+                # A changed draft asks "Discard unsaved changes?" before it
+                # closes: Enter is Discard, Esc is Keep editing. From an idle
+                # draft (no placement, key capture or number entry in progress)
+                # Esc raises the question, so leaving needs no toolbar or dialog
+                # coordinates. Esc first closes an open settings popup, places
+                # nothing and ends a key capture, one step per press, so use it
+                # only from an idle draft. Pass the rows of a step that has
+                # already raised the question, such as a click on Cancel (which
+                # asks from every state), as `asked`.
+                rows=list(asked) if asked is not None else v3_stage(label+'-ask',['key','Escape'],settle=.2)
+                rows+=v3_stage(label+'-discard',['key','Return'],settle=.3)
+                require(not observed(rows),label+': discarding the draft leaked Android input')
                 return rows
             geometry,top,editor_logs=editor_open('v3-editor-open')
             ox,oy,ew,eh=geometry;buttons=editor_targets(ew,eh)
-            # The inspector stays at the right; author on unobscured canvas.
-            point=((ew-min(ew-16,276)-8)//2,int(eh*.78))
-            editor_logs+=editor_click('v3-editor-add',geometry,top,buttons['add'])
-            editor_logs+=editor_click('v3-editor-place',geometry,top,point)
-            # Placement itself arms capture; no hidden extra Key... step.
+            # The fixture controls are spaced around this spot: half way to
+            # where the classic panel starts (keymap_layout().panel.x), which
+            # is open canvas in the redesign too, clear of the top bar
+            # (y<28), the Add tab (top right) and the status pill (y>=h-40).
+            point=(editor_classic(ew,eh)['panel'][0]//2,int(eh*.78))
+            editor_logs+=editor_add_tap('v3-editor-place',geometry,top,point)
+            # The double-click itself arms capture ("Press a key").
             binding=v3_stage('v3-editor-key-input',['key','z'])
             require(not observed(binding),'Binding capture leaked Android contact');editor_logs+=binding
-            editor_logs+=editor_click('v4-editor-undo-binding',geometry,top,buttons['undo'])
-            editor_logs+=editor_click('v4-editor-redo-binding',geometry,top,buttons['redo'])
+            # Undo takes the key away again (Save greys out), Redo restores it.
+            editor_logs+=editor_key('v4-editor-undo-binding','ctrl+z')
+            editor_logs+=editor_key('v4-editor-redo-binding','ctrl+y')
             editor_logs+=editor_click('v4-editor-try',geometry,top,buttons['try'])
             trial=v3_stage('v4-editor-try-down',['keydown','z'],lambda rows:action_count(rows,'DOWN')==1)
             trial+=v3_stage('v4-editor-try-up',['keyup','z'],lambda rows:gesture_complete(trial+rows))
@@ -885,12 +1185,16 @@ def main():
             geometry,top,cancel_logs=editor_open('v3-editor-cancel-open')
             buttons=editor_targets(geometry[2],geometry[3])
             selected=(round(authored[0][1]*(geometry[2]-1)/65535),round(authored[0][2]*(geometry[3]-1)/65535))
-            cancel_logs+=editor_click('v3-editor-cancel-select',geometry,top,selected)
+            # The saved control is a Tap: its settings list Key, Type and
+            # Duration, then "More..." (editor_popup_rows(); the same first
+            # rows in the classic inspector). Type steps Tap -> Hold.
+            (settings,settings_button),type_value,type_step=editor_setting_clicks(geometry[2],geometry[3],selected,'tap','type')
+            cancel_logs+=editor_click('v3-editor-cancel-select',geometry,top,settings,settings_button)
             def button_pixels(label):
-                # Compare actual rendered button pixels with the pointer moved
-                # away in both captures. Raw RGB avoids PNG timestamp metadata
-                # creating a false mutation witness.
-                ox,oy,ew,eh=geometry;cx,cy=buttons['tap']
+                # Compare actual rendered pixels of the Type value with the
+                # pointer moved away in both captures. Raw RGB avoids PNG
+                # timestamp metadata creating a false mutation witness.
+                ox,oy,ew,eh=geometry;cx,cy=type_value
                 v3_stage(label+'-pointer',v3_move(ox+top[0]+ew//10,oy+top[1]+eh//2))
                 crop=f'60x26+{offset[0]+top[0]+ox+cx-30}+{offset[1]+top[1]+oy+cy-13}'
                 target=args.output/(label+'.rgb')
@@ -899,10 +1203,13 @@ def main():
                 require(len(pixels)==60*26*3,'Incomplete graphical editor button capture')
                 return pixels
             before_change=button_pixels('v3-editor-cancel-before')
-            cancel_logs+=editor_click('v3-editor-cancel-change',geometry,top,buttons['tap'])
+            cancel_logs+=editor_click('v3-editor-cancel-change',geometry,top,type_step)
             after_change=button_pixels('v3-editor-cancel-after')
             require(after_change!=before_change,'Visible editor mode change had no rendered effect')
-            cancel_logs+=editor_click('v3-editor-cancel-exit',geometry,top,buttons['cancel'])
+            # This step is about the visible Cancel button, so it is clicked;
+            # the question it raises on the changed draft is answered by key.
+            cancel_logs+=editor_discard('v3-editor-cancel-exit',
+                                        editor_click('v3-editor-cancel-exit',geometry,top,buttons['cancel']))
             require(editor_bytes()==saved,'Editor Cancel changed exact saved bytes')
             recovery=v3_stage('v3-editor-cancel-down',['keydown','z'],lambda rows:action_count(rows,'DOWN')==1)
             recovery+=v3_stage('v3-editor-cancel-up',['keyup','z'],lambda rows:gesture_complete(recovery+rows))

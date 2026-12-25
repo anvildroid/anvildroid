@@ -11,7 +11,8 @@ import re
 def exercise(c):
     require=c['require'];stage=c['v3_stage'];finish=c['v3_finish']
     request=c['request'];saved_bytes=c['editor_bytes'];open_editor=c['editor_open']
-    click=c['editor_click'];targets=c['editor_targets'];count=c['action_count']
+    count=c['action_count']
+    discard=c['editor_discard']
     observed=c['observed'];complete=c['gesture_complete'];results=c['results']
     output=c['args'].output;runtime=c['m']['id'];package=c['PACKAGE']
     run=c['run'];guest=c['guest']
@@ -135,11 +136,13 @@ def exercise(c):
 
         editing=True
         geometry,frame,_=open_editor('schemes-editor-open')
-        buttons=targets(geometry[2],geometry[3])
         # Make an unsaved visual draft before checking the worker's editor guard.
-        click('schemes-editor-tools',geometry,frame,buttons['add'])
         w,h=geometry[2:]
-        panel_left=w-min(w-16,276)-8
+        # The redesign has no side panel over the canvas; a small window still
+        # has the classic one (keymap_layout().panel.x). The rows below start
+        # at y=120 and end above h-48: clear of the 28 px top bar, the Add
+        # tab (y<60) and the status pill (y>=h-40).
+        panel_left=c['editor_canvas_right'](w,h)
         occupied=[]
         for row in profile_rows:
             occupied.append((round(row[1]*(w-1)/65535),round(row[2]*(h-1)/65535)))
@@ -147,7 +150,8 @@ def exercise(c):
         positions=[(x,y) for y in range(120,h-48,48) for x in range(36,panel_left-28,36)
                    if all((x-px)**2+(y-py)**2>52**2 for px,py in occupied)]
         require(positions,'No uncovered editor position for the unsaved scheme draft')
-        click('schemes-editor-place-unsaved',geometry,frame,positions[0])
+        # Double-click on the empty spot: a Tap, already waiting for its key.
+        c['editor_add_tap']('schemes-editor-place-unsaved',geometry,frame,positions[0])
         rows=stage('schemes-editor-bind-unsaved',['key','v'])
         require(not observed(rows),'Editor binding leaked gameplay touch')
         before=saved_bytes()
@@ -157,7 +161,9 @@ def exercise(c):
         require(envelope['profile']==original_bytes and saved_bytes()==before,
                 'Read-only export included unsaved draft or changed profile')
         reject('schemes-editor-mutation-refused','select',r'editor|save or cancel',empty)
-        click('schemes-editor-cancel',geometry,frame,buttons['cancel']);editing=False
+        # The draft is changed and idle (its key is bound): Esc asks whether
+        # to discard it and Enter confirms.
+        discard('schemes-editor-cancel');editing=False
         require(saved_bytes()==original_bytes,'Editor Cancel changed exact scheme bytes')
         playback('schemes-editor-cancel-restored',key)
         record('schemes-editor-read-write-guard',list_allowed=True,export_allowed=True,
@@ -192,7 +198,12 @@ def exercise(c):
         # Restore only through the authenticated API; do not rewrite active files
         # behind the editor or discard any scheme that existed before this test.
         if editing:
-            stage('schemes-cleanup-editor',['key','Escape','key','Escape','key','Escape'],settle=.3)
+            # The editor may be anywhere: placing, capturing a key, idle with a
+            # changed draft, or already asking. Esc backs out of one step or
+            # raises "Discard unsaved changes?", and Enter answers Discard; Esc
+            # alone would answer Keep editing and leave the editor open. Enter
+            # does nothing in an idle editor, so three rounds close every case.
+            stage('schemes-cleanup-editor',['key','Escape','key','Return']*3,settle=.3)
         api('schemes-cleanup-list','list')
         if state['selected']!=original_id:
             api('schemes-cleanup-original','select',original_id)

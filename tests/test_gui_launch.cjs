@@ -245,7 +245,7 @@ test('the web view menu is suppressed except in text fields', () => {
   assert.equal(fire(true),false);
   let prevented=false; handler({target:null,preventDefault(){prevented=true;}}); assert.equal(prevented,true);
 });
-test('Edit keymap routes only to the selected managed app and waits for matching job',async()=>{
+test('Edit controls routes only to the selected managed app and waits for matching job',async()=>{
   const id='r-'+'a'.repeat(32),calls=[];
   const {context,banner}=gui(async(command,args)=>{
     calls.push({command,args});
@@ -254,10 +254,10 @@ test('Edit keymap routes only to the selected managed app and waits for matching
   await vm.runInContext(`appMenuAction('keymap','com.game.one','Game',null,'${id}')`,context);
   const request=calls.find(c=>c.args?.request?.action==='keymap_edit');
   assert.equal(request.args.request.id,id);assert.equal(request.args.request.package,'com.game.one');
-  assert.match(banner.textContent,/Overlay attached/);
+  assert.match(banner.textContent,/Controls editor is open in the Game window/);
   assert.ok(!calls.some(c=>c.args?.request?.op==='start'||c.args?.request?.action==='launch'));
 });
-test('Edit keymap routes Default directly and confirms the overlay reply',async()=>{
+test('Edit controls routes Default directly and confirms the editor reply',async()=>{
   const calls=[];const {context,banner}=gui(async(command,args)=>{
     calls.push({command,args});
     if(command==='runtime_controller'&&args.request.op==='app_action')return{action:'keymap_edit',package:'com.game.one',success:true,message:'Overlay attached'};
@@ -265,8 +265,37 @@ test('Edit keymap routes Default directly and confirms the overlay reply',async(
   await vm.runInContext("appMenuAction('keymap','com.game.one','Game',null,'default')",context);
   const request=calls.find(c=>c.args?.request?.op==='app_action');
   assert.equal(request.args.request.id,'default');
-  assert.match(banner.textContent,/Overlay attached/);
+  assert.match(banner.textContent,/Controls editor is open in the Game window/);
   assert.ok(!calls.some(c=>c.args?.request?.op==='app_job'||c.args?.request?.op==='start'));
+});
+test('Edit controls opens an app that has no window yet, then asks for the editor again',async()=>{
+  const id='r-'+'a'.repeat(32),calls=[];let edits=0;
+  const {context,banner}=gui(async(command,args)=>{
+    calls.push({command,args});const request=args?.request;
+    if(command!=='runtime_controller'||request.op!=='app_action')return;
+    if(request.action==='launch')return{id:'launch-one',runtime_id:id,package:'com.game.one',action:'launch',status:'Succeeded',result:{}};
+    return ++edits===1?{id:'edit-one',runtime_id:id,package:'com.game.one',action:'keymap_edit',status:'Failed',error:'Open exactly one window of this app before editing keymap'}
+      :{id:'edit-two',runtime_id:id,package:'com.game.one',action:'keymap_edit',status:'Succeeded',result:{}};
+  },undefined,'?view=controls');
+  context.setTimeout=(callback,delay)=>setTimeout(callback,Math.min(delay,5));
+  await vm.runInContext(`window.AnvilKeymapActions.open('${id}','com.game.one','Game')`,context);
+  assert.deepEqual(calls.filter(c=>c.args?.request?.op==='app_action').map(c=>c.args.request.action),['keymap_edit','launch','keymap_edit']);
+  assert.match(banner.textContent,/Controls editor is open in the Game window/);
+  assert.equal(vm.runInContext('pendingAppAction',context),false);
+});
+test('Edit controls explains a stopped device and other failures without backend wording',async()=>{
+  const id='r-'+'a'.repeat(32),calls=[];
+  const {context,banner}=gui(async(command,args)=>{
+    calls.push({command,args});
+    if(command==='runtime_controller'&&args.request.op==='app_action')throw new Error('Start this runtime before using app actions');
+  },undefined,'?view=controls');
+  await vm.runInContext(`appMenuAction('keymap','com.game.one','Game',null,'${id}')`,context);
+  assert.match(banner.textContent,/Cannot edit controls for Game: Its device is not running\. Start the device, then try again\./);
+  assert.ok(!calls.some(c=>c.args?.request?.action==='launch'));
+  assert.equal(vm.runInContext('pendingAppAction',context),false);
+  assert.match(vm.runInContext("controlsEditorError(new Error('Overlay refused: finish another edit, release resize, or check profile data'))",context),/editor is busy/);
+  assert.match(vm.runInContext("controlsEditorError(new Error('Keymap overlay requires Desktop mode'))",context),/Restart it from your desktop session/);
+  assert.equal(vm.runInContext("controlsEditorError(new Error('Something else'))",context),'Something else');
 });
 
 test('Settings distinguishes configured values from unmeasured limits and escapes metadata', async () => {

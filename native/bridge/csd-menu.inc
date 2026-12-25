@@ -37,7 +37,7 @@ static void csd_menu_panel(uint32_t *pixels,int w,int h,struct csd_frame *f,
     int baseline=py+CSD_MENU_PAD+20+n*CSD_MENU_ROW;
     uint32_t ink=csd_menu_enabled(f,action)?0xffdedede:0xff777777;
     int text_x=px+12;
-    const char *label=action==0?"Edit keymap":action==1?"Resize":
+    const char *label=action==0?"Edit controls":action==1?"Resize":
       action==2?"Resize app layout":action==3?"Keep resolution":action==4?"Size":
       action<=CSD_MENU_PRESET_LAST?csd_menu_sizes[action-CSD_MENU_PRESET_FIRST].label:
       action==CSD_MENU_CUSTOM?"Custom":action==CSD_MENU_LANDSCAPE?"Landscape":"Portrait";

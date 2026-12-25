@@ -41,6 +41,10 @@ DESKTOP_ASSETS = {
     'vendor/lib64/libanvildroid-window.so': ASSETS / 'libanvildroid-window.so',
     'vendor/etc/init/anvildroid-tasks.rc': ASSETS / 'provision/anvildroid-tasks.rc',
     'vendor/bin/anvildroid-tasks.sh': ASSETS / 'provision/anvildroid-tasks.sh',
+    'vendor/framework/anvildroid-shutdown.jar': ASSETS / 'anvildroid-shutdown.jar',
+    # With Android's desktop organizer off (AnvilDroidCaption), Android 16 and
+    # later still draw a freeform caption that drags the task: reduce it to 1 px.
+    'vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk': ASSETS / 'provision/vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk',
     'vendor/overlay/AnvilDroidCaption/AnvilDroidCaption.apk': ASSETS / 'provision/vendor/overlay/AnvilDroidCaption/AnvilDroidCaption.apk',
 }
 KEYMAP_ASSETS = {
@@ -216,7 +220,9 @@ class ExistingRuntime:
         trusted_owners = {0, work_owner}
         init_relative = 'system/etc/init/init.waydroid.rc'
         for relative in ('vendor/lib64/libanvildroid-window.so', 'vendor/bin/anvildroid-apps.sh',
-                         'vendor/bin/anvildroid-tasks.sh', init_relative, *KEYMAP_ASSETS, *IME_ASSETS):
+                         'vendor/bin/anvildroid-tasks.sh', 'vendor/etc/init/anvildroid-tasks.rc',
+                         'vendor/framework/anvildroid-shutdown.jar',
+                         'vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk', init_relative, *KEYMAP_ASSETS, *IME_ASSETS):
             source = (self.work / 'overlay' / init_relative if relative == init_relative else (DESKTOP_ASSETS | KEYMAP_ASSETS | IME_ASSETS)[relative])
             for path in (() if relative == init_relative else (source, *source.parents)):
                 info = path.lstat()
@@ -254,7 +260,9 @@ class ExistingRuntime:
                     fd = os.open(target.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
                 except FileNotFoundError:
                     # Assets added after Desktop was enabled arrive on the next start.
-                    if relative not in KEYMAP_ASSETS and relative not in IME_ASSETS: raise
+                    if (relative not in KEYMAP_ASSETS and relative not in IME_ASSETS
+                            and relative not in ('vendor/framework/anvildroid-shutdown.jar',
+                                                 'vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk')): raise
                 else:
                     with os.fdopen(fd, 'rb') as current:
                         info = os.fstat(current.fileno())
@@ -1063,7 +1071,7 @@ def prepare_imported_profiles(data, identifier):
                         scheme['profile'] = keymap._scheme_profile(' '.join(parts) + separator + rows, identifier, package)
                     text = json.dumps(state, ensure_ascii=True, separators=(',', ':'))
                 else:
-                    match = re.match(r'\AANVIL_KEYMAP[ \t]+[1-4][ \t]+(default|existing)[ \t]+', text)
+                    match = re.match(r'\AANVIL_KEYMAP[ \t]+[1-5][ \t]+(default|existing)[ \t]+', text)
                     if not match: raise RuntimeError('Invalid imported keymap scope')
                     keymap._scheme_profile(text, match[1], name)
                     header, separator, rows = text.partition('\n')

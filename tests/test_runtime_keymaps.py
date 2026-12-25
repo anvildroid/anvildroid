@@ -54,6 +54,75 @@ class KeymapTests(unittest.TestCase):
             self.assertEqual(worker.parse_keymaps(bad,'default')['invalid_count'],1)
         self.assertEqual(worker.parse_keymaps(canonical.replace('ANVIL_KEYMAP ','ANVIL_KEYMAP\t'),'default')['invalid_count'],0)
 
+    def test_v5_adds_a_label_per_control_and_the_hint_opacity(self):
+        tap=' '.join(map(str,[30,100,200,0,0,0,0,50,1,0,1]+[0]*20))+'\n'
+        hold=' '.join(map(str,[57,300,400,1]+[0]*27))+'\n'
+        def parse(extras,version='5',rows=tap+hold,count=2):
+            return worker.parse_keymaps(f'BEGIN\nANVIL_KEYMAP {version} default com.game.test {count}\n'+rows+extras+'END\n','default')
+        report=parse('hints 60\nlabel 0 4a756d70\nlabel 1 52656c6f6164203132333435\n')
+        self.assertEqual(report['invalid_count'],0)
+        profile=report['profiles'][0]
+        self.assertEqual(profile['hint_opacity'],60)
+        self.assertEqual([b['label'] for b in profile['bindings']],['Jump','Reload 12345'])
+        self.assertEqual((profile['bindings'][0]['kind'],profile['bindings'][1]['kind']),('tap','hold'))
+        # Either feature alone; the other keeps its default.
+        profile=parse('label 1 3c623e2622273b24287829\n')['profiles'][0]
+        self.assertEqual((profile['hint_opacity'],[b['label'] for b in profile['bindings']]),(100,['','<b>&"\';$(x)']))
+        profile=parse('hints 10\n')['profiles'][0]
+        self.assertEqual((profile['hint_opacity'],[b['label'] for b in profile['bindings']]),(10,['','']))
+        self.assertEqual(parse('hints 100\n')['profiles'][0]['hint_opacity'],100)
+        self.assertEqual(parse('hints 35\n',rows='',count=0)['profiles'][0]['bindings'],[])
+        # V1-V4 profiles report the defaults under the same names.
+        for version,row in (('1','30 100 200 1\n'),('2','30 100 200 0 4 500 500 250 3\n'),
+                            ('3','30 100 200 0 4 500 500 250 3 0 0 0 0 0 0 0 0 0 0\n'),('4',tap)):
+            profile=parse('',version=version,rows=row,count=1)['profiles'][0]
+            self.assertEqual((profile['hint_opacity'],profile['bindings'][0]['label']),(100,''),version)
+        for extras in ('', 'hints 9\n','hints 101\n','hints 0\n','hints 060\n','hints 60 \n','hints  60\n','hints 60\r\n','hints +60\n',
+                       'hints ６０\n','hints 60\nhints 60\n','label 0 41\nhints 60\n','hints 60\n\n',
+                       'label 2 41\n','label 00 41\n','label 01 41\n','label -1 41\n','label 0 41\nlabel 0 42\n','label 1 41\nlabel 0 42\n',
+                       'label 0\n','label 0 \n','label 0 4\n','label 0 4A\n','label 0 1f\n','label 0 7f\n','label 0 0a\n','label 0 c3a9\n',
+                       'label 0 '+'41'*13+'\n','label 0 41 \n','label 0 41\r\n',' label 0 41\n','label\t0 41\n','label 0 Jump\n',
+                       'label 0 é\n','label 0 41\x00\n','name 0 41\n',tap):
+            self.assertEqual(parse(extras)['invalid_count'],1,repr(extras))
+        # The new lines belong to V5 only, and V5 rows are V4 rows.
+        for version in ('1','2','3','4','6'):
+            self.assertEqual(parse('hints 60\n',version=version)['invalid_count'],1,version)
+        self.assertEqual(parse('label 0 41\n',rows='30 100 200 1\n',count=1)['invalid_count'],1)
+        self.assertEqual(parse('hints 60\n',count=3)['invalid_count'],1)
+        # Inventory framing carries a V5 profile like any other, and still
+        # drops a payload that tries to forge a frame boundary.
+        payload='ANVIL_KEYMAP 5 default com.game.test 2\n'+tap+hold+'label 0 454e44\n'
+        framed='SIZE '+str(len(payload))+'\n'+payload+'\n'
+        result=worker.keymap.parse_keymap_frames(framed,'default')
+        self.assertEqual((result['invalid_count'],result['profiles'][0]['bindings'][0]['label']),(0,'END'))
+        forged=payload.replace('label 0 454e44\n','label 0 41\nEND\n')
+        self.assertEqual(worker.keymap.parse_keymap_frames('SIZE '+str(len(forged))+'\n'+forged+'\n','default')['invalid_count'],1)
+
+    def test_zoom_is_a_keyless_v4_row_with_named_settings(self):
+        zoom=[0,20000,30000,0,10,36384,30000,250,3,2,0,0,0,0,0,150,0,1,1]+[0]*12
+        touch=[0,32768,32768,0,7,49152,32768,250,3,2]+[0]*21
+        tap=[30,100,200,0,0,0,0,50,1,0,1]+[0]*20
+        def parse(*rows,version='4'):
+            return worker.parse_keymaps(f'BEGIN\nANVIL_KEYMAP {version} default com.game.test {len(rows)}\n'+
+                ''.join(' '.join(map(str,row))+'\n' for row in rows)+'END\n','default')
+        report=parse(zoom,touch,tap)
+        self.assertEqual(report['invalid_count'],0)
+        binding=report['profiles'][0]['bindings'][0]
+        self.assertEqual((binding['kind'],binding['evdev'],binding['input_source'],binding['sensitivity_x']),('zoom',0,'pointer',150))
+        self.assertEqual((binding['zoom_trigger'],binding['zoom_centre']),('ctrl_scroll','spot'))
+        self.assertEqual((binding['activation'],binding['invert_y']),('capture',1))
+        plain=zoom.copy();plain[17]=plain[18]=0
+        binding=parse(plain)['profiles'][0]['bindings'][0]
+        self.assertEqual((binding['zoom_trigger'],binding['zoom_centre']),('scroll','pointer'))
+        # Only Zoom rows carry the zoom names.
+        self.assertFalse(any('zoom_trigger' in b or 'zoom_centre' in b for b in report['profiles'][0]['bindings'][1:]))
+        for field,value in ((0,30),(9,0),(9,1),(15,9),(15,0),(18,2),(4,11)):
+            bad=zoom.copy();bad[field]=value
+            self.assertEqual(parse(bad)['invalid_count'],1,(field,value))
+        self.assertEqual(parse(zoom,plain)['invalid_count'],1)
+        self.assertEqual(parse(zoom[:19],version='3')['invalid_count'],1)
+        self.assertEqual(parse(zoom[:9],version='2')['invalid_count'],1)
+
     def test_inventory_scope_and_validation(self):
         good='BEGIN\nANVIL_KEYMAP 1 r-one com.game.test 2\n30 100 200 0\n57 65535 0 1\nEND\n'
         report=worker.parse_keymaps(good,'r-one')

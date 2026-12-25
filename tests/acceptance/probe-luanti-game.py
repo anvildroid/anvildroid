@@ -308,18 +308,37 @@ class Session(isolation.Endpoint):
             require(time.monotonic()<deadline,'Game editor did not attach');time.sleep(.1)
         time.sleep(.4)
         self.locate()
-        def click(x,y):
-            self.run(self.x+self.move(self.frame[0]+x,self.frame[1]+y)+['click','1']);time.sleep(.3)
+        def click(x,y,button='1'):
+            self.run(self.x+self.move(self.frame[0]+x,self.frame[1]+y)+['click',button]);time.sleep(.3)
         w,h=self.width,self.height;buttons=probe.editor_targets(w,h)
-        # The camera marker can sit under the inspector in a narrow window.
-        # Hide the panel through its production control, select, then reveal.
-        panel_x=w-min(w-16,276)-8
-        covered=round(45000*(w-1)/65535)>=panel_x
-        if covered:click(*( (w-34,h-25) if w<600 or h<420 else (42,25)))
-        self.run(self.x+self.point(45000/65535,30000/65535)+['click','1']);time.sleep(.3)
-        if covered:click(42,25)
-        click(*buttons['bind_key']);self.run(self.x+['key','l']);time.sleep(.15)
-        click(*buttons['capture'])  # Look inspector: Hold -> Capture
+        # write_profile() puts the one Mouse camera at 45000,30000.
+        marker=(round(45000*(w-1)/65535),round(30000*(h-1)/65535))
+        if probe.editor_modern(w,h):
+            # Redesign: nothing covers the canvas. A click on the camera's key
+            # label waits for its key (keymap_point_hit_ex() code 600).
+            click(*probe.editor_key_point(*marker));self.run(self.x+['key','l']);time.sleep(.15)
+            # Right-click shows its settings: Lock key, Sensitivity, Invert
+            # and "More...", which lists the rest (probe.editor_popup_rows()).
+            # The camera is still "While held", so there is no Cursor key row
+            # yet; the right arrow of Lock steps While held -> Key toggles.
+            click(*marker,button='3')
+            short=probe.editor_popup_rows('camera')
+            click(*probe.editor_centre(probe.editor_popup(w,h,*marker,len(short))['rows'][short.index('more')]))
+            click(*probe.editor_setting_clicks(w,h,marker,'camera','lock',more=True)[2])
+        else:
+            # Classic panel (window below 420 px wide): the camera marker can
+            # sit under the inspector. Hide the panel through its production
+            # control (keymap_layout().toggle; the hidden layout keeps it at
+            # {12,12,60,26}), select, then reveal.
+            classic=probe.editor_classic(w,h)
+            covered=marker[0]>=classic['panel'][0]
+            shown=probe.editor_centre(probe.editor_classic(w,h,hidden=True)['toggle'])
+            if covered:click(*buttons['toggle'])
+            click(*marker)
+            if covered:click(*shown)
+            click(*buttons['bind_key']);self.run(self.x+['key','l']);time.sleep(.15)
+            # Camera inspector, second row: held -> key switches on/off.
+            click(*probe.editor_setting_clicks(w,h,marker,'camera','lock')[2])
         click(*buttons['save'])
         path='/data/waydroid_tmp/anvildroid/keymaps/'+PACKAGE
         deadline=time.monotonic()+5

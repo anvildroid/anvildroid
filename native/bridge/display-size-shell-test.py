@@ -186,6 +186,7 @@ dumpsys() { if [ "$1" = window ]; then printf '%s' "$NOSCALE"; return; fi; echo 
                 'getprop() { echo 0; }\n'
                 'refresh_close_epoch() { echo epoch >> calls; }\n'
                 'wait_tick() { :; }\n'
+                'freeform_fullscreen_launch() { :; }\n'
                 'display_full=0 display_bootstrap=1\n'
                 + SOURCE[SOURCE.index('publish_task_snapshot()'):SOURCE.index('# Fresh capability token')]
                 + loop.replace('    wait_tick 0.05\n', '    echo "$snapshot_ticks" >> ticks\n    [ "$round" != "${WAKE_AT}" ] || : > wake\n    wait_tick 0.05\n'))
@@ -230,6 +231,83 @@ dumpsys() { if [ "$1" = window ]; then printf '%s' "$NOSCALE"; return; fi; echo 
         result, files = self.run_helper('\nbootstrap_display\n', full='active')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('calls', files)
+
+
+FULLSCREEN = (' configuration={1.0 winConfig={ mBounds=Rect(0, 0 - 1984, 1280) mWindowingMode=fullscreen '
+              'mActivityType=standard mAlwaysOnTop=undefined}}\n')
+FREEFORM = FULLSCREEN.replace('mWindowingMode=fullscreen', 'mWindowingMode=freeform')
+HOME = FULLSCREEN.replace('mActivityType=standard', 'mActivityType=home')
+SETTINGS = 'com.android.settings/com.android.settings.Settings'
+
+
+def task(number, component, visible='true', user='0'):
+    return (f'  taskId={number}: {component} bounds=[0,0][1984,1280] userId={user} visible={visible} '
+            f'topActivity=ComponentInfo{{{component}}}\n')
+
+
+class FreeformLaunchTests(unittest.TestCase):
+    """The first app of an Android 16+ session opens fullscreen; the helper moves it to a freeform task."""
+    def run_launch(self, inventory, active='com.android.settings', sdk='37', full_ui=''):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / 'bin').mkdir()
+            (root / 'snapshot').write_text(inventory)
+            fixtures = {
+                'cmd': '[ "$*" = "activity stack list" ] && cat "$SNAPSHOT"\n',
+                'getprop': ('case "$1" in ro.build.version.sdk) echo "$SDK";; waydroid.active_apps) echo "$ACTIVE";; '
+                            'waydroid.anvil_full_ui) echo "$FULL_UI";; esac\n'),
+                'am': 'printf "%s\\n" "$*" >> "$TRACE"\n',
+            }
+            for name, body in fixtures.items():
+                (root / 'bin' / name).write_text('#!/bin/sh\n' + body)
+                (root / 'bin' / name).chmod(0o755)
+            script = SOURCE.replace('cd /data/waydroid_tmp/anvildroid || exit 1', f'cd "{root}" || exit 1')
+            self.assertNotEqual(script, SOURCE)
+            (root / 'tasks.sh').write_text(script)
+            env = {'PATH': f'{root}/bin:/usr/bin:/bin', 'SNAPSHOT': str(root / 'snapshot'), 'TRACE': str(root / 'trace'),
+                   'SDK': sdk, 'ACTIVE': active, 'FULL_UI': full_ui}
+            result = subprocess.run(['/bin/sh', str(root / 'tasks.sh'), '--freeform-launch'], env=env,
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return (root / 'trace').read_text() if (root / 'trace').exists() else ''
+
+    def test_fullscreen_task_of_the_launched_app_becomes_freeform(self):
+        inventory = 'RootTask id=19 bounds=[0,0][1984,1280] displayId=0 userId=0\n' + FULLSCREEN + task(19, SETTINGS)
+        for sdk in ('36', '37'):
+            self.assertEqual(self.run_launch(inventory, sdk=sdk), f'start --user 0 --windowingMode 5 -n {SETTINGS}\n')
+
+    def test_clone_user_is_kept(self):
+        inventory = 'RootTask id=19 bounds=[]\n' + FULLSCREEN + task(19, SETTINGS, user='10')
+        self.assertEqual(self.run_launch(inventory), f'start --user 10 --windowingMode 5 -n {SETTINGS}\n')
+
+    def test_only_the_first_matching_task_is_started(self):
+        inventory = ('RootTask id=19 bounds=[]\n' + FULLSCREEN + task(19, SETTINGS) +
+                     'RootTask id=20 bounds=[]\n' + FULLSCREEN + task(20, SETTINGS))
+        self.assertEqual(self.run_launch(inventory).count('\n'), 1)
+
+    def test_other_tasks_are_left_alone(self):
+        root = 'RootTask id=19 bounds=[]\n'
+        wallpaper = 'com.android.systemui/com.android.wm.shell.desktopmode.DesktopWallpaperActivity'
+        for name, inventory, options in [
+                ('already freeform', root + FREEFORM + task(19, SETTINGS), {}),
+                ('home', root + HOME + task(19, SETTINGS), {}),
+                ('hidden', root + FULLSCREEN + task(19, SETTINGS, visible='false'), {}),
+                ('another app', root + FULLSCREEN + task(19, 'com.android.deskclock/.DeskClock'), {}),
+                ('package prefix', root + FULLSCREEN + task(19, 'com.android.settings.intelligence/.Main'), {}),
+                ('freeform root after a fullscreen one', root + FULLSCREEN + task(18, 'com.other/.Main') +
+                 'RootTask id=19 bounds=[]\n' + FREEFORM + task(19, SETTINGS), {}),
+                ('Android 13', root + FULLSCREEN + task(19, SETTINGS), {'sdk': '33'}),
+                ('unknown release', root + FULLSCREEN + task(19, SETTINGS), {'sdk': ''}),
+                ('full Android window', root + FULLSCREEN + task(19, SETTINGS), {'active': 'Waydroid'}),
+                ('full Android window of the bridge', root + FULLSCREEN + task(19, SETTINGS), {'full_ui': '1'}),
+                ('nothing launched', root + FULLSCREEN + task(19, SETTINGS), {'active': 'none'}),
+                ('system UI', root + FULLSCREEN + task(19, wallpaper), {'active': 'com.android.systemui'}),
+                ('unsafe package', root + FULLSCREEN + task(19, SETTINGS), {'active': 'com.android.settings;id'}),
+                ('unsafe class', root + FULLSCREEN + task(19, 'com.android.settings/.Main;id'), {}),
+                ('unsafe task', root + FULLSCREEN + task('1x', SETTINGS), {}),
+                ('unsafe user', root + FULLSCREEN + task(19, SETTINGS, user='0;id'), {})]:
+            with self.subTest(name):
+                self.assertEqual(self.run_launch(inventory, **options), '')
 
 if __name__ == '__main__':
     unittest.main()

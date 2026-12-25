@@ -20,6 +20,12 @@ wait_tick() {
 }
 # Close only a root stack containing exactly the requested task/package. Never
 # force-stop a package or remove a shared/home stack to emulate a window close.
+# Managed devices copy the helper into Android's data; System Waydroid ships
+# it in the vendor overlay, without it no window could be closed there.
+runtime_jar() {
+    jar=/data/local/tmp/anvildroid-shutdown.jar
+    [ -f "$jar" ] || jar=/vendor/framework/anvildroid-shutdown.jar
+}
 close_one_task() {
     wanted=$1 package=$2
     case "$wanted" in ''|*[!0-9]*|0) return 2;; esac
@@ -27,7 +33,8 @@ close_one_task() {
     # Android 16 groups freeform apps under one desktop root. Remove only the
     # verified leaf task; removing its root would close the other apps too.
     if [ "$(getprop ro.build.version.sdk)" -ge 36 ] 2>/dev/null; then
-        CLASSPATH=/data/local/tmp/anvildroid-shutdown.jar app_process /system/bin org.anvildroid.runtime.RuntimeTask "$wanted" "$package"
+        runtime_jar
+        CLASSPATH=$jar app_process /system/bin org.anvildroid.runtime.RuntimeTask "$wanted" "$package"
         return $?
     fi
     cmd activity stack list > close-check.tmp || return 3
@@ -51,6 +58,50 @@ close_one_task() {
     cmd activity stack remove "$selected"
 }
 if [ "${1:-}" = '--close-one' ]; then close_one_task "${2:-}" "${3:-}"; exit $?; fi
+
+# Android 16 and later open the first app of a session as a fullscreen task:
+# stock `waydroid app launch` names no window mode, and only once a desktop
+# window exists do later launches become freeform. The bridge then scales the
+# whole display into the app's window, which is too small to read. Start the
+# launched app's own task again as a freeform one; Android moves the task, it
+# does not open a second one. Tried once for each task. Reads the published
+# snapshot: a here-document needs a temporary folder this service has none of.
+android_sdk=$(getprop ro.build.version.sdk)
+case "$android_sdk" in ''|*[!0-9]*) android_sdk=0;; esac
+freeform_tried=
+freeform_fullscreen_launch() {
+    [ "$android_sdk" -ge 36 ] && [ -f tasks ] && [ ! -L tasks ] || return 0
+    [ -z "$(getprop waydroid.anvil_full_ui)" ] || return 0
+    launched=$(getprop waydroid.active_apps)
+    case "$launched" in ''|Waydroid|none|*[!a-zA-Z0-9_.]*|android|com.android.systemui) return 0;; esac
+    fullscreen=0
+    while IFS= read -r line; do
+        case "$line" in
+            *' configuration={'*)
+                fullscreen=0
+                case "$line" in *'mWindowingMode=fullscreen mActivityType=standard'*) fullscreen=1;; esac ;;
+            *"taskId="*": $launched/"*' visible=true'*)
+                [ "$fullscreen" -eq 1 ] || continue
+                task=${line#*taskId=}; component=${task#*: }; task=${task%%:*}
+                component=${component%% *}
+                user=${line#* userId=}; user=${user%% *}
+                case "$task" in ''|*[!0-9]*) continue;; esac
+                case "$user" in ''|*[!0-9]*) continue;; esac
+                case "$component" in "$launched"/*) ;; *) continue;; esac
+                case "${component#*/}" in ''|*[!a-zA-Z0-9_.\$]*) continue;; esac
+                [ "$task" != "$freeform_tried" ] || continue
+                freeform_tried=$task
+                am start --user "$user" --windowingMode 5 -n "$component" > /dev/null 2>&1
+                # Publish the moved task without waiting for the idle interval.
+                idle_rounds=0 snapshot_ticks=0
+                return 0 ;;
+        esac
+    done < tasks
+}
+if [ "${1:-}" = '--freeform-launch' ]; then
+    cmd activity stack list > tasks.tmp && mv tasks.tmp tasks || exit 1
+    freeform_fullscreen_launch; exit $?
+fi
 
 # Only this shell-UID service changes Android's logical display. The adapter
 # crops the acknowledged physical projection, retaining HWC's physical mode.
@@ -197,7 +248,8 @@ while true; do
             case "$epoch" in
                 ''|*[!a-f0-9]*) ;;
                 *) if [ "${#epoch}" -eq 32 ]; then
-                    CLASSPATH=/data/local/tmp/anvildroid-shutdown.jar timeout -s KILL 8 app_process /system/bin org.anvildroid.runtime.RuntimePresentation leave "$epoch"
+                    runtime_jar
+                    CLASSPATH=$jar timeout -s KILL 8 app_process /system/bin org.anvildroid.runtime.RuntimePresentation leave "$epoch"
                     result=$?
                 fi ;;
             esac
@@ -253,7 +305,7 @@ while true; do
         # pidof is another process launch; close requests re-check it anyway.
         [ $((idle_rounds % 8)) -eq 0 ] && refresh_close_epoch
         publish_task_snapshot
-        if [ "$snapshot_changed" -eq 1 ]; then idle_rounds=0; else idle_rounds=$((idle_rounds + 1)); fi
+        if [ "$snapshot_changed" -eq 1 ]; then idle_rounds=0; freeform_fullscreen_launch; else idle_rounds=$((idle_rounds + 1)); fi
         if [ "$idle_rounds" -ge 12 ]; then snapshot_ticks=20; else snapshot_ticks=5; fi
     fi
     snapshot_ticks=$((snapshot_ticks - 1))

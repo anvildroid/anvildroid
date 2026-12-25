@@ -15,6 +15,12 @@ def exercise(c):
     observed=c['observed'];count=c['action_count'];results=c['results']
     output=c['args'].output;runtime=c['m']['id'];nested=c['nested']
     targets=c['editor_targets'];complete=c['gesture_complete']
+    # Editor geometry and gestures live in probe-android-controls.py, next to
+    # the C layout functions they are derived from.
+    add_tap=c['editor_add_tap'];editor_key=c['editor_key'];setting=c['editor_setting']
+    classic=c['editor_classic'];centre=c['editor_centre'];affordance=c['editor_affordance']
+    key_point=c['editor_key_point'];body_point=c['editor_body_point']
+    menu=c['editor_menu'];menu_cell=c['editor_menu_cell'];status_rect=c['editor_status']
     package=c['PACKAGE'];window=lambda:c['editor_window']()[0]
     def record(name,**extra):results.append(dict(scenario=name,passed=True,**extra))
     def quiet(label,sequence):
@@ -58,13 +64,15 @@ def exercise(c):
     empty=saved_bytes();require(rows_from(empty)==[],'Empty Try fixture retained saved controls')
     geometry,frame,_=open_editor('editor-life-empty-try-open')
     w,h=geometry[2:];buttons=targets(w,h)
-    point=((w-min(w-16,276)-8)//2,round(h*.64))
-    click('editor-life-empty-try-add',geometry,frame,buttons['add'])
-    click('editor-life-empty-try-place',geometry,frame,point)
+    # Same spot as before the redesign: half way to the classic panel's left
+    # edge (keymap_layout().panel.x), open canvas in both layouts.
+    point=(classic(w,h)['panel'][0]//2,round(h*.64))
+    add_tap('editor-life-empty-try-place',geometry,frame,point)
     quiet('editor-life-empty-try-bind',['key','j'])
-    # A freshly placed Basic defaults to Tap. Explicitly switch its named
-    # second inspector row to Hold, then witness that it stays down below.
-    click('editor-life-empty-try-hold',geometry,frame,buttons['tap'])
+    # A freshly placed control defaults to Tap. Its settings list Key, Type,
+    # Duration and "More..."; switch Type to Hold, then witness that it stays
+    # down below.
+    setting('editor-life-empty-try-hold',geometry,frame,point,'tap','type')
     click('editor-life-empty-try-start',geometry,frame,buttons['try'])
     require(saved_bytes()==empty,'Try persisted its first unsaved control')
     held=stage('editor-life-empty-try-down',['keydown','j'],lambda r:count(r,'DOWN')==1,settle=.35)
@@ -110,7 +118,8 @@ def exercise(c):
     playback('editor-life-empty-try-fresh','j')
     quiet('editor-life-empty-try-return',['key','Escape'])
     require(saved_bytes()==empty,'Returning from Try persisted the draft')
-    click('editor-life-empty-try-cancel',geometry,frame,buttons['cancel'])
+    # Back in the editor with one unsaved control: Esc asks, Enter discards.
+    c['editor_discard']('editor-life-empty-try-cancel')
     require(saved_bytes()==empty,'Cancelling the first draft changed empty persisted bytes')
     record('editor-life-empty-try-keyboard-focus',empty_profile_preserved=True,
            stationary_pointer=True,held_refocus_suppressed=True,fresh_press_recovered=True)
@@ -119,16 +128,24 @@ def exercise(c):
 
     geometry,frame,_=open_editor('editor-life-open');w,h=geometry[2:];buttons=targets(w,h)
     authored=original[-1];point=(round(authored[1]*(w-1)/65535),round(authored[2]*(h-1)/65535))
-    click('editor-life-select',geometry,frame,point)
-    destination=((w-min(w-16,276)-8)//2,round(h*.71));ox,oy=geometry[:2]
+    # No click to select first: a click on the control's key label would
+    # start key capture. The press of the drag selects it.
+    destination=(classic(w,h)['panel'][0]//2,round(h*.71));ox,oy=geometry[:2]
     quiet('editor-life-drag',move(frame[0]+ox+point[0],frame[1]+oy+point[1])+['mousedown','1']+
           move(frame[0]+ox+destination[0],frame[1]+oy+destination[1])+['sleep','.15','mouseup','1'])
-    click('editor-life-bind',geometry,frame,buttons['bind_key'])
+    # One click on the control's key label, now at the drop point, waits for
+    # a key (keymap_point_hit_ex() code 600). A second click on it would bind
+    # the left mouse button.
+    click('editor-life-bind',geometry,frame,key_point(*destination))
     # WASD owns W even though it is represented by one control. The rejected
     # rebind must keep the original Z control and show a rendered error.
-    panel_x=w-min(w-16,276)-8;status_width=min(panel_x-24,220)
+    # The status line starts at the left of its rectangle in both layouts
+    # (keymap_status_rect(): pill {8,h-32,text+14,24}; keymap_layout().status
+    # {12,h-42,panel.x-24,30}); sample its first 200 px, 24 px high, around
+    # the text line.
+    sx,sy,sw,sh=status_rect(w,h);status_width=min(sw,200)
     require(status_width>=32,'Editor status area too narrow for pixel oracle')
-    status=(12+status_width//2,h-27)
+    status=(sx+status_width//2,sy+sh//2)
     before=pixels('editor-life-before-conflict',geometry,frame,status,(status_width,24))
     quiet('editor-life-conflict',['key','w'])
     after=pixels('editor-life-conflict-pixels',geometry,frame,status,(status_width,24))
@@ -148,16 +165,18 @@ def exercise(c):
     quiet('editor-life-old-binding',['key','z'])
     record('editor-life-conflict-recovery',rendered_error=True,unrelated_rows_unchanged=True)
 
-    geometry,frame,_=open_editor('editor-life-toolbar-delete-open')
+    geometry,frame,_=open_editor('editor-life-key-delete-open')
     w,h=geometry[2:];buttons=targets(w,h)
-    click('editor-life-toolbar-delete-select',geometry,frame,
-          (round(rows[-1][1]*(w-1)/65535),round(rows[-1][2]*(h-1)/65535)))
-    click('editor-life-toolbar-delete',geometry,frame,buttons['remove'])
-    click('editor-life-toolbar-delete-save',geometry,frame,buttons['save'])
-    deleted,remaining=wait_save('editor-life-toolbar-delete-profile',saved)
-    require(remaining==rows[:-1],'Toolbar Delete changed unrelated controls')
-    quiet('editor-life-toolbar-delete-old-key',['key',key])
-    record('editor-life-toolbar-delete',persisted_count=len(remaining),removed_binding_inactive=True)
+    # Select on the body, off the key label, so no key capture starts and
+    # Delete removes the control instead of becoming its binding.
+    click('editor-life-key-delete-select',geometry,frame,
+          body_point(round(rows[-1][1]*(w-1)/65535),round(rows[-1][2]*(h-1)/65535)))
+    editor_key('editor-life-key-delete','Delete')
+    click('editor-life-key-delete-save',geometry,frame,buttons['save'])
+    deleted,remaining=wait_save('editor-life-key-delete-profile',saved)
+    require(remaining==rows[:-1],'Delete key changed unrelated controls')
+    quiet('editor-life-key-delete-old-key',['key',key])
+    record('editor-life-key-delete',persisted_count=len(remaining),removed_binding_inactive=True)
     # Restore the test baseline through the same explicit fixture setup path
     # used by the V3 input cases; the deletion above was authored graphically.
     reload(rows,'editor-life-after-delete')
@@ -165,14 +184,21 @@ def exercise(c):
 
     geometry,frame,_=open_editor('editor-life-invalid-open');w,h=geometry[2:];buttons=targets(w,h)
     point=(round(w*.27),round(h*.45))
-    click('editor-life-invalid-add',geometry,frame,buttons['add'])
-    click('editor-life-invalid-place',geometry,frame,point)
+    if c['editor_modern'](w,h):
+        # Right-click on an empty spot opens the 3x5 palette beside it
+        # (keymap_menu_layout()); the chosen Tap lands on the clicked spot
+        # and waits for its key (keymap_editor_menu_pick()).
+        click('editor-life-invalid-add',geometry,frame,point,'3')
+        click('editor-life-invalid-place',geometry,frame,centre(menu_cell(menu(w,h,*point),'tap')))
+    else:add_tap('editor-life-invalid-place',geometry,frame,point)
+    # Save is greyed while the Tap has no key: the click only explains, and
+    # leaves the control selected and still waiting for a key.
     click('editor-life-invalid-save',geometry,frame,buttons['save'])
     require(saved_bytes()==saved,'Unassigned control replaced a good saved profile')
-    # Local X delete while binding capture is armed exercises the lifecycle
-    # regression independently of the toolbar Delete path.
-    click('editor-life-delete-arm',geometry,frame,buttons['bind_key'])
-    click('editor-life-delete-badge',geometry,frame,(point[0]+25,point[1]-25))
+    # The control's own delete box while key capture is armed exercises the
+    # lifecycle regression independently of the Delete key path
+    # (keymap_affordance(), top right of the selected control).
+    click('editor-life-delete-badge',geometry,frame,centre(affordance(w,h,*point)))
     click('editor-life-delete-save',geometry,frame,buttons['save'])
     playback('editor-life-invalid-delete-recovery',key)
     require(saved_bytes()==saved,'Deleting the invalid draft changed existing controls')
@@ -181,7 +207,8 @@ def exercise(c):
     # Pixel visibility is independent of playback. Keep the observer static
     # and compare RGB, with the pointer away in every sample.
     geometry,frame,_=open_editor('editor-life-marker-measure')
-    click('editor-life-marker-close',geometry,frame,targets(*geometry[2:])['cancel'])
+    # An unchanged draft closes on Esc without a question.
+    quiet('editor-life-marker-close',['key','Escape'])
     w,h=geometry[2:];marker=(round(rows[-1][1]*(w-1)/65535),round(rows[-1][2]*(h-1)/65535))
     visible=pixels('editor-life-marker-visible',geometry,frame,marker)
     quiet('editor-life-marker-hide',['key','F4'])
@@ -198,8 +225,7 @@ def exercise(c):
     # Cancel a dirty draft by replacing its app process/task, then require the
     # persisted profile and a fresh mapped press after reopening.
     geometry,frame,_=open_editor('editor-life-replacement-open')
-    click('editor-life-replacement-add',geometry,frame,targets(*geometry[2:])['add'])
-    click('editor-life-replacement-place',geometry,frame,(round(geometry[2]*.27),round(geometry[3]*.45)))
+    add_tap('editor-life-replacement-place',geometry,frame,(round(geometry[2]*.27),round(geometry[3]*.45)))
     reload(rows,'editor-life-replacement')
     require(saved_bytes()==saved,'App replacement persisted an unsaved draft')
     playback('editor-life-app-reopen',key)

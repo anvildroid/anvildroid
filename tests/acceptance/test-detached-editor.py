@@ -122,6 +122,28 @@ class DetachedSafety(unittest.TestCase):
             self.assertGreater((candidate[0]-center[0])**2+(candidate[1]-center[1])**2,60**2)
         self.assertEqual((end[0]-point[0],end[1]-point[1]),(20,34))
 
+    def test_tools_window_points_follow_classic_panel_layout(self):
+        # keymap_panel_create(): 300x737; keymap_panel_header(): 33 px;
+        # keymap_layout(300,704,0) below it. Printed by the C layout: add
+        # 22,14,63,26; undo 88; redo 154; try 220; save 154,44; cancel 220,44;
+        # rows 22,98+28*i,264,26.
+        spec=importlib.util.spec_from_file_location('probe',Path(__file__).with_name('probe-android-controls.py'))
+        probe=importlib.util.module_from_spec(spec);spec.loader.exec_module(probe)
+        self.assertEqual((detached.PANEL_SIZE,detached.PANEL_HEADER),((300,737),33))
+        self.assertEqual(detached.panel_points(probe.editor_classic),
+                         dict(add=(53,60),undo=(119,60),redo=(185,60),**{'try':(251,60)},save=(185,90),cancel=(251,90),
+                              row0=(154,144),row1=(154,172),row2=(154,200),header=(100,16),close=(282,16)))
+        context=dict(editor_marker=probe.editor_marker,editor_centre=probe.editor_centre,editor_modern=probe.editor_modern,
+                     editor_strip=probe.editor_strip,editor_classic=probe.editor_classic)
+        # Redesign: "+ Add" tab {w-58,34,52,26}, then Detach at the strip's foot.
+        self.assertEqual(detached.detach_clicks(context,448,670),[(416,47),(402,626)])
+        self.assertEqual(detached.detach_clicks(context,900,700),[(868,47),(816,456)])
+        # A control in the top right corner pushes the tab below it (cy+34).
+        corner=[(0,round(408*65535/447),round(50*65535/669))]
+        self.assertEqual(detached.detach_clicks(context,448,670,corner),[(416,97),(402,626)])
+        # Classic panel of a small window: keymap_layout().detach {326,72,60,24}.
+        self.assertEqual(detached.detach_clicks(context,400,500),[(356,84)])
+
     def test_scoped_wm_fixture_compiles_without_opening_display(self):
         with tempfile.TemporaryDirectory() as directory:
             source=Path(directory)/'fixture.c';source.write_text(detached.MOVE_FIXTURE)

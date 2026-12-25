@@ -312,6 +312,14 @@ class Integration:
                 self.log = LOG.open('ab')
                 self.renderer = gpu.nvidia.Renderer(directory=STATE / 'venus', private_host_endpoint=True)
                 self.renderer.start(uid, self.log)
+            else:
+                # Android's ueventd recreates every DRM node sysfs shows, even
+                # though LXC binds only the selected one. Apps then draw with
+                # the first GPU into buffers of the selected one: their windows
+                # show noise. Seen with Android 16 and 17 images on a host
+                # with an Intel and an AMD GPU. Whatever GPU this session
+                # gets is the only one Android can open.
+                self.dri_node = self.session_render_node(args)
             self.original_start(args, session)
             if self.sharing:
                 pid = existing.linux.run_bounded('lxc-info', '-P', Path(self.tools.config.defaults['lxc']),
@@ -360,7 +368,13 @@ class Integration:
         self.original_mount(args, images, session)
         if self.sharing:
             self.sharing.prepare(Path(self.tools.config.defaults['lxc']) / 'waydroid/config_session')
-        if not self.nvidia: return
+        if not self.nvidia:
+            if self.dri_node:
+                dri = self.private_dri(self.dri_node)
+                path = Path(self.tools.config.defaults['lxc']) / 'waydroid/config_session'
+                with path.open('a') as config:
+                    config.write(f'lxc.mount.entry = {dri} dev/dri none bind,ro,dev,create=dir 0 0\n')
+            return
         root = Path(self.tools.config.defaults['rootfs'])
         for source, target in gpu.nvidia.image_mounts(root):
             self.tools.helpers.mount.bind_file(args, str(source), str(target))
@@ -372,19 +386,32 @@ class Integration:
             config.write(f'lxc.mount.entry = {self.renderer.directory} dev/venus none bind,ro,create=dir 0 0\n')
             config.write(f'lxc.mount.entry = {dri} dev/dri none bind,ro,dev,create=dir 0 0\n')
 
+    def session_render_node(self, args):
+        """The render node stock Waydroid gives this session: the configured
+        one, or its own first choice. None when it renders in software."""
+        try: node = self.tools.helpers.gpu.getDriNode(args)[0]
+        except (OSError, RuntimeError, LookupError, TypeError, AttributeError):
+            # Stock Waydroid reports a missing configured node itself; a
+            # release without this helper keeps its own device handling.
+            return None
+        if isinstance(node, str) and re.fullmatch(r'/dev/dri/renderD[0-9]+', node): return node
+        return None
+
     def private_dri(self, node):
         # Stock Waydroid excludes NVIDIA from getDriNode, leaving /dev/dri
         # empty. Even the Venus wrapper needs minigbm to open a render node
         # before dev_create (the wrapper itself allocates through Venus).
         # Match managed runtimes: expose only the selected node, with a
         # private inode so Android ueventd cannot chmod the host device.
+        # The read-only directory also keeps ueventd from adding the nodes
+        # of the host's other GPUs.
         if not isinstance(node, str) or not re.fullmatch(r'/dev/dri/renderD[0-9]+', node):
-            raise RuntimeError('Default NVIDIA requires a DRM render node')
+            raise RuntimeError('Default requires a DRM render node')
         metadata = Path(node).lstat()
         if not stat.S_ISCHR(metadata.st_mode) or os.major(metadata.st_rdev) != 226:
-            raise RuntimeError('Default NVIDIA requires a DRM character device')
+            raise RuntimeError('Default requires a DRM character device')
         if self.dri is not None:
-            raise RuntimeError('Default NVIDIA DRM directory already exists')
+            raise RuntimeError('Default DRM directory already exists')
         self.dri = Path(tempfile.mkdtemp(prefix='dri-', dir=STATE))
         self.dri.chmod(0o755)
         target = self.dri / Path(node).name
