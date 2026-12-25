@@ -109,6 +109,8 @@ int main(void) {
   assert(!mkdir("keymaps/.scheme-lock",0700));
   frame.menu_open=1;csd_menu_activate(&frame,0);keymap_io_poll();
   assert(!canvas.overlay);
+  /* The refusal is not silent: the window says why, on its own markers. */
+  assert(canvas.hints&&canvas.hints->passive==1&&canvas.hints->notice_ticks>0&&strstr(canvas.hints->notice,"in use"));
   int marker=open("keymap-editing",PROFILE_NOFOLLOW|PROFILE_CLOEXEC);assert(marker<0);
   assert(!rmdir("keymaps/.scheme-lock"));
   /* Cancel and a Save after Undo preserve exact imported V1 bytes. */
@@ -144,6 +146,15 @@ int main(void) {
   assert(!strcmp(canvas.overlay->package,"com.android.launcher3"));
   keymap_overlay_destroy(&canvas);
   task_count=0;keymap_canvas_bounds(&canvas);assert(!canvas.has_bounds);
+  /* F2 where no single app owns the window: a message-only layer says so and
+   * then removes itself. It is never treated as a controls profile. */
+  assert(!canvas.hints);
+  keymap_key(&keyboard,0,1,1,60,1);keymap_key(&keyboard,0,1,1,60,0);
+  assert(!canvas.overlay&&!keymap_shortcut_task&&canvas.hints&&canvas.hints->passive==2&&!canvas.hints->model.count);
+  assert(strstr(canvas.hints->notice,"cannot be edited"));
+  for(int i=0;i<60&&canvas.hints;++i)keymap_io_poll();
+  if(canvas.hints){assert(canvas.hints->close_pending);keymap_overlay_sync(&canvas,0,0,1000,600);}
+  assert(!canvas.hints);
   objects=0;
   assert(!unlinkat(-100,"keymaps/org.test.app",0));assert(!rmdir("keymaps"));
   keymap_io_poll();

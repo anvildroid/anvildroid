@@ -27,7 +27,7 @@ static void keymap_panel_paint(uint32_t *pixels,int w,int h,struct keymap_overla
   int header=keymap_panel_header(f);
   for(int y=0;y<h;++y)for(int x=0;x<w;++x)
     pixels[(size_t)y*w+x]=header&&y<32?0xff252b33:header&&y==32?0xff38404c:0xff19232f;
-  if(header){keymap_text_scaled_clipped(pixels,w,h,w-38,12,12,"Keymap editor",0xffeef7ff,1);
+  if(header){keymap_text_scaled_clipped(pixels,w,h,w-38,12,12,"Controls editor",0xffeef7ff,1);
     keymap_text_scaled(pixels,w,h,w-23,12,"X",0xffeef7ff,1);}
   if(h>header)keymap_editor_paint(pixels+(size_t)w*header,w,h-header,f);
 }
@@ -113,7 +113,7 @@ static int keymap_panel_create(struct object *s) {
   }
   char identity[512],title[320];const char *runtime=getenv("ANVILDROID_RUNTIME_ID");
   snprintf(identity,sizeof(identity),"waydroid.anvildroid.%s.%s.keymap-editor",runtime&&*runtime?runtime:"default",f->package);
-  snprintf(title,sizeof(title),"Keymap editor - %s",f->package);
+  snprintf(title,sizeof(title),"Controls editor - %s",f->package);
   union argument text={.s=identity};wayland_send(f->panel.top,3,&text);
   text.s=title;wayland_send(f->panel.top,2,&text);
   /* Keep the tools independently focusable. Weston redirects activation of

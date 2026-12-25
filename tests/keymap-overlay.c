@@ -79,6 +79,11 @@ int main(void){
   assert(keymap_valid(&s.overlay->model,1)&&!forwarded);
   csd_pointer_motion(&pointer,0,5,(binding_layout.cancel.x+2)*256,(binding_layout.cancel.y+2)*256);
   csd_pointer_button(&pointer,0,6,5,0x110,1);csd_pointer_button(&pointer,0,7,5,0x110,0);
+  /* A changed draft asks before it is thrown away; nothing reaches Android. */
+  assert(s.overlay&&s.overlay->confirm_discard&&!s.overlay->close_pending&&!forwarded);
+  struct keymap_confirm confirm=keymap_confirm_layout(800,600);
+  csd_pointer_motion(&pointer,0,5,(confirm.discard.x+2)*256,(confirm.discard.y+2)*256);
+  csd_pointer_button(&pointer,0,6,5,0x110,1);csd_pointer_button(&pointer,0,7,5,0x110,0);
   assert(s.overlay && s.overlay->close_pending);
   keymap_overlay_sync(&s,0,0,800,600);wayland_send(s.p,6,0);
   assert(!s.overlay&&s.overlay_dismissed&&destroyed==2&&commits==1&&!forwarded);
