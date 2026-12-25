@@ -146,8 +146,9 @@ game and device.
    the on-screen button it should press, then press the key (or mouse button)
    for it. The palette starts with **Tap**, **Joystick (WASD)**, **Aim with
    mouse**, **Shoot (left mouse)** and **Skill**; the others are under
-   **More**. Double-click an empty spot to add a Tap there. <kbd>Esc</kbd>
-   cancels the step you are in.
+   **More**. Double-click an empty spot to add a Tap there, or right-click an
+   empty spot to pick any control from a small palette and place it right
+   there. <kbd>Esc</kbd> cancels the step you are in.
 3. **Save.** The controls work whenever that game has focus. Leaving the
    editor with unsaved changes asks you to confirm.
 
@@ -156,7 +157,30 @@ game and device.
 | <kbd>F2</kbd> | Edit controls |
 | <kbd>F3</kbd> | Turn the controls on or off (e.g. to type in chat) |
 | <kbd>F4</kbd> | Show or hide the key hints |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Q</kbd> | Switch to the game's next scheme while playing |
 | <kbd>Esc</kbd> | Cancel the current step in the editor |
+
+**Settings of a control.** Click the gear beside the selected control, or
+right-click the control, to open its settings next to it. The popup shows the
+few settings that matter most for that kind of control (for a Tap: **Key**,
+**Type** and **Duration**); **More...** lists the rest and **Copy this
+control**. Arrows step a value; click a number to type it, then
+<kbd>Enter</kbd>.
+
+**Labels.** Give a control a name of your own, such as "Jump" or "Reload":
+open its settings, choose **More...**, click **Label**, type up to 12
+characters (English letters, digits and punctuation) and press
+<kbd>Enter</kbd>. <kbd>Esc</kbd> keeps the old label; an empty label removes
+it. The label is shown under the key on the control, in the editor and while
+you play, in place of "Tap" or "Hold". A label that is too long for the ring
+is cut short with "..".
+
+**Key hints.** The markers shown over the game while you play can be made
+fainter: in the editor choose **Help**, then use **-** and **+** beside **Key
+hints while playing** (10% to 100%; the sample next to it shows the result).
+The setting belongs to the scheme and is stored when you **Save**.
+<kbd>F4</kbd> still hides the hints completely. Messages such as "Controls:
+Default" always stay fully visible.
 
 Controls you can place: Tap, Hold, Joystick, Swipe, Repeat tap, Skill, Macro,
 Aim point, Mouse touch, Mouse camera, Right-click move and Zoom.
@@ -165,7 +189,9 @@ Aim point, Mouse touch, Mouse camera, Right-click move and Zoom.
 **Zoom with the mouse wheel.** For games and maps that zoom with two fingers,
 add **Zoom** (under **More controls...**), one per game. Scrolling up moves
 two fingers apart (zoom in), scrolling down moves them together (zoom out);
-keep scrolling to keep zooming. Select the control to change:
+keep scrolling to keep zooming. When the fingers cannot go any further they
+stay where they are while you keep scrolling, and let go a moment after the
+wheel comes to rest. Open the control's settings to change:
 
 - **Zoom with** - **Scroll**, or **Ctrl + scroll** when the game also needs
   the plain wheel (for example to scroll lists).
@@ -188,7 +214,27 @@ running for its games to appear and for **Edit controls** to work. Open
   deletes a custom scheme that is not active (Default cannot be removed).
   Both ask first.
 
-Save or cancel the editor in the game window before changing schemes.
+**Switching schemes in the game.** While you play, press
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Q</kbd> to change to the game's next
+scheme, in the order of the list and back to the first after the last. The
+window shows "Controls: " and the scheme's name, and the new controls work at
+once; the game is not restarted. Keys held at that moment are released. With
+only one scheme the window says so. The shortcut is not passed on to the
+game.
+
+In the editor, the title **Editing: _scheme_** at the top left opens the list
+of the game's schemes; pick one to edit it instead. If you have unsaved
+changes you are asked to **Save** them, **Discard** them or **Stay**. The
+scheme you pick also becomes the active one. Schemes are added, renamed and
+removed on the **Game Controls** page.
+
+Save or cancel the editor in the game window before changing schemes on the
+**Game Controls** page or with the shortcut.
+
+**Mouse as touch.** Some apps only react to a finger, not to a mouse click.
+Right-click the app on the **Apps** page and choose **Mouse as touch**; a
+check mark shows that it is on. The left mouse button then acts as a finger in
+that app. Stop and reopen the app for the change to take effect.
 **Touch diagnostics** installs a small probe app to check that touches arrive.
 
 ## Developer (ADB)

@@ -219,6 +219,89 @@ class SchemeShellTests(unittest.TestCase):
         self.assertEqual(recovered['revision'], report['revision'])
         self.assertFalse((self.folder/'.scheme-lock').exists())
 
+    def bridge_switch(self, scheme_id=''):
+        """One switch by the native bridge's own code, in this test's tree."""
+        root = Path(__file__).resolve().parents[1]
+        probe = Path(self.temporary.name) / 'scheme-switch'
+        if not probe.exists():
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', str(root/'tests/keymap-scheme-switch.c'), str(root/'native/ime/text-state.c'),
+                            '-ldl', '-pthread', '-o', str(probe)], check=True, cwd=root)
+        done = subprocess.run([str(probe), '--switch', GEN, 'default', PKG, scheme_id], cwd=self.base, text=True, stdout=subprocess.PIPE, check=True)
+        result, controls, name = done.stdout.rstrip('\n').split(' ', 2)
+        return int(result), int(controls), name
+
+    def test_switch_made_inside_android_is_a_library_the_desktop_accepts(self):
+        report = self.call(request())
+        self.assertEqual(self.bridge_switch(), (0, -1, ''))  # no library yet: one scheme
+        name = 'Caf\u00e9 "pad" \\ $(touch NO)'
+        report = self.call(request('clone', 'default', name, report['revision']))
+        custom = report['schemes'][1]['id']
+        report = self.call(request('create', name='Empty', revision=report['revision']))
+        empty = report['schemes'][2]['id']
+        before = (self.folder/f'.schemes-{PKG}').read_text()
+        # The game edited Default after the library last looked at it.
+        edited = ACTIVE.replace('100 200', '300 400'); self.active.write_text(edited)
+        self.assertEqual(self.bridge_switch(), (1, 1, 'Caf? "pad" \\ $(touch NO)'))
+        self.assertEqual(self.active.read_text(), ACTIVE)
+        self.assertFalse((self.folder/'.scheme-lock').exists())
+        self.assertFalse((self.folder/'NO').exists())
+        stored = json.loads((self.folder/f'.schemes-{PKG}').read_text())
+        self.assertEqual(stored['selected'], custom)
+        self.assertEqual([s['name'] for s in stored['schemes']], ['Default', name, 'Empty'])
+        self.assertEqual(stored['schemes'][0]['profile'], edited)
+        self.assertEqual(dict(stored, selected='default', schemes=[dict(s, profile='') for s in stored['schemes']]),
+                         dict(json.loads(before), schemes=[dict(s, profile='') for s in json.loads(before)['schemes']]))
+        seen = self.call(request())
+        self.assertEqual((seen['selected'], [s['binding_count'] for s in seen['schemes']]), (custom, [1, 1, 0]))
+        self.assertNotEqual(seen['revision'], report['revision'])  # the open page learns of it
+        with self.assertRaisesRegex(RuntimeError, 'changed'):
+            self.call(request('select', 'default', revision=report['revision']))
+        # By id, to an empty scheme, and round the corner back to Default.
+        self.assertEqual(self.bridge_switch(empty), (1, 0, 'Empty'))
+        self.assertEqual(self.call(request())['selected'], empty)
+        self.assertEqual(self.bridge_switch(), (1, 1, 'Default'))
+        self.assertEqual(self.active.read_text(), edited)
+        # Only an id of this library; nothing else is ever opened.
+        (self.folder/'other').write_text(ACTIVE)
+        for bad in ('other', '../keymaps/other', f'.schemes-{PKG}', 's-' + 'f'*32, name):
+            self.assertEqual(self.bridge_switch(bad)[0], -2)
+        self.assertEqual(self.active.read_text(), edited)
+        # And the desktop goes on from what the bridge left.
+        seen = self.call(request())
+        back = self.call(request('select', custom, revision=seen['revision']))
+        self.assertEqual((back['selected'], self.active.read_text()), (custom, ACTIVE))
+        self.assertEqual(self.bridge_switch(), (1, 0, 'Empty'))
+
+    def test_switch_inside_android_waits_for_the_desktop_and_never_touches_other_apps(self):
+        report = self.call(request())
+        report = self.call(request('clone', 'default', 'Second', report['revision']))
+        library = (self.folder/f'.schemes-{PKG}').read_text()
+        (self.folder/'.scheme-lock').mkdir()
+        (self.folder/'.scheme-lock/pid').write_text(f"{os.getpid()} {Path(f'/proc/{os.getpid()}/stat').read_text().rsplit(')', 1)[1].split()[19]} {GEN}\n")
+        self.assertEqual(self.bridge_switch()[0], -1)  # a live desktop operation holds the library
+        self.assertEqual(((self.folder/f'.schemes-{PKG}').read_text(), self.active.read_text()), (library, ACTIVE))
+        (self.folder/'.scheme-lock/pid').unlink(); (self.folder/'.scheme-lock').rmdir()
+        # A library of another app or runtime under this app's name is refused whole.
+        for change in (('"package":"'+PKG, '"package":"com.other.game'), ('"runtime":"default', '"runtime":"r-other')):
+            (self.folder/f'.schemes-{PKG}').write_text(library.replace(*change))
+            self.assertEqual(self.bridge_switch()[0], -2)
+            self.assertEqual(self.active.read_text(), ACTIVE)
+        (self.folder/f'.schemes-{PKG}').write_text(library)
+        # The journal the bridge leaves if it dies between its two renames is
+        # the desktop's own: the next read restores the complete old pair.
+        second = json.loads(library)['schemes'][1]['profile']
+        lock = self.folder/'.scheme-lock'; lock.mkdir()
+        (lock/'pid').write_text(f'2147483646 1 {GEN}\n')
+        (lock/'old-a').write_text(ACTIVE); (lock/'old-m').write_text(library)
+        (lock/'new-m').write_text(library.replace('"selected":"default"', '"selected":"x"'))
+        (lock/'record').write_text(f'{PKG} 1 1\n'); (lock/'ready').write_text('ready')
+        self.active.write_text(second.replace('100 200', '1 2'))
+        self.assertEqual(self.bridge_switch()[0], -1)  # the bridge leaves such a lock to the desktop
+        recovered = self.call(request())
+        self.assertEqual((recovered['selected'], self.active.read_text(), recovered['revision']), ('default', ACTIVE, report['revision']))
+        self.assertFalse(lock.exists())
+        self.assertEqual(self.bridge_switch(), (1, 1, 'Second'))
+
     def test_new_app_empty_directory_and_dead_editor_marker(self):
         self.active.unlink()
         marker = self.base/'keymap-editing'; marker.write_text(f'{GEN} {PKG} 99999999\n')

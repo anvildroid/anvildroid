@@ -57,6 +57,7 @@ test_*.py
 !/tests/keymap-advanced.c
 !/tests/keymap-zoom.c
 !/tests/keymap-labels.c
+!/tests/keymap-scheme-switch.c
 !/tests/keymap-storage.c
 !/tests/scrcpy-mapping.c
 !/tests/keymap-overlay.c

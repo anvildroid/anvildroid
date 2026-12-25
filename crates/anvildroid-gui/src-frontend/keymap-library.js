@@ -296,7 +296,7 @@
       }
       empty.appendChild(steps);
       const shortcuts=node('div',undefined,'controls-shortcuts');
-      for(const [key,label] of [['F2','Edit controls'],['F3','Controls on / off'],['F4','Show / hide key hints']]){
+      for(const [key,label] of [['F2','Edit controls'],['F3','Controls on / off'],['F4','Show / hide key hints'],['Ctrl+Shift+Q','Next scheme']]){
         const item=node('span');item.appendChild(node('kbd',key));item.appendChild(node('span',` ${label}`));shortcuts.appendChild(item);
       }
       empty.appendChild(node('span','In the game window:','hint'));empty.appendChild(shortcuts);
@@ -347,7 +347,7 @@
         body.appendChild(schemeRow);
       }
       table.appendChild(body);wrapper.appendChild(table);content.appendChild(wrapper);
-      content.appendChild(node('p','Edit controls opens the app and its editor. For a game that is not listed, right-click it on the Apps page and choose Edit controls, or press F2 in its window.','hint controls-edit-hint'));
+      content.appendChild(node('p','Edit controls opens the app and its editor. For a game that is not listed, right-click it on the Apps page and choose Edit controls, or press F2 in its window. While playing, Ctrl+Shift+Q switches the game to its next scheme.','hint controls-edit-hint'));
     }
     const legacy=drafts.filter(p=>selected==='all'||p.runtime===selected);
     if(legacy.length){

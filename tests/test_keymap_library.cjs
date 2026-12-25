@@ -39,6 +39,7 @@ test('Controls entry stays library-only and diagnostics/shortcuts start collapse
   const html=fs.readFileSync('crates/anvildroid-gui/src-frontend/index.html','utf8');
   assert.doesNotMatch(html,/id="keymap-editor-development"|src="keymap-editor.js"|Refresh saved keymaps|not active/);
   assert.match(html,/<details class="controls-details">\s*<summary>Touch diagnostics/);
+  assert.match(html,/<kbd>F4<\/kbd> Show \/ hide key hints<\/span><span><kbd>Ctrl\+Shift\+Q<\/kbd> Next scheme<\/span>/);
   const {calls,edits}=setup();assert.equal(calls.length,0);assert.equal(edits.length,0);
 });
 test('Default Frozen profiles load alongside managed profiles, with scoped editing and filter',async()=>{
@@ -62,6 +63,7 @@ test('Default Frozen profiles load alongside managed profiles, with scoped editi
   assert.deepEqual(edits,[['default','com.test.game','Test Game']]);
   assert.equal(edit[0].textContent,'Edit controls');assert.equal(edit[0].disabled,false);
   assert.match(el('keymap-saved-list').textContent,/press F2 in its window/);
+  assert.match(el('keymap-saved-list').textContent,/While playing, Ctrl\+Shift\+Q switches the game to its next scheme\./);
   assert.doesNotMatch(el('keymap-saved-list').textContent,/keymap/i);
 });
 test('Empty page explains the three steps, the in-game shortcuts and leads to Apps',async()=>{
@@ -69,7 +71,8 @@ test('Empty page explains the three steps, the in-game shortcuts and leads to Ap
   const text=el('keymap-saved-list').textContent;
   assert.match(text,/No game has controls yet/);
   for(const step of [/Open the game/,/Open the editor/,/Edit controls, or press F2 in the game window/,/Place buttons and press keys/,/then Save/])assert.match(text,step);
-  assert.deepEqual(descendants(el('keymap-saved-list'),'kbd').map(k=>k.textContent),['F2','F3','F4']);
+  assert.deepEqual(descendants(el('keymap-saved-list'),'kbd').map(k=>k.textContent),['F2','F3','F4','Ctrl+Shift+Q']);
+  assert.match(text,/Ctrl\+Shift\+Q\s+Next scheme/);
   assert.match(text,/Controls on \/ off/);assert.match(text,/Show \/ hide key hints/);
   assert.doesNotMatch(text,/keymap/i);
   await descendants(el('keymap-saved-list'),'button').find(b=>b.textContent==='Choose a game').events.click();

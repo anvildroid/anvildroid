@@ -362,7 +362,7 @@ static void test_zoom(void) {
   assert(keymap_point_hit(&f.model,1000,700,300,400)==200);
   at(&pointer,300,400);at(&pointer,300,400);assert(!f.binding_capture);
   int fields[32],n=keymap_inspector_fields(&f,fields);
-  assert(n==3&&fields[0]==KP_ZOOM_TRIGGER&&fields[1]==KP_ZOOM_CENTRE&&fields[2]==KP_SENSX);
+  assert(n==4&&fields[0]==KP_ZOOM_TRIGGER&&fields[1]==KP_ZOOM_CENTRE&&fields[2]==KP_SENSX&&fields[3]==KP_LABEL);
   assert(!strcmp(keymap_property_label(&f,0,text,sizeof(text)),"Zoom with: Scroll"));
   assert(!strcmp(keymap_property_label(&f,1,text,sizeof(text)),"Centre: mouse pointer"));
   assert(!strcmp(keymap_property_label(&f,2,text,sizeof(text)),"- Zoom speed: 100% +"));
@@ -1164,7 +1164,244 @@ static void test_detached_canvas(void) {
   f.panel_paint=1;keymap_panel_paint(pixels,300,737,&f);premultiplied(pixels,300*737);f.panel_paint=0;
   free(pixels);free(f.history);
 }
+/* A key with modifiers held, as the keyboard reports them. */
+static void typed(struct object *owner,unsigned code,unsigned mods) {
+  struct object keyboard={.keyboard_focus=owner,.listener=key_sink,.keyboard_mods=mods};
+  keymap_key(&keyboard,0,1,1,code,1);keymap_key(&keyboard,0,1,1,code,0);
+}
+static int version_of(const struct keymap_model *m,const char *needle) {
+  static char data[KEYMAP_PROFILE_LIMIT+1];
+  int n=keymap_profile_format(data,sizeof(data),"org.test.app","r-test",m);
+  assert(n>0&&!strncmp(data,"ANVIL_KEYMAP ",13));
+  assert(!needle||strstr(data,needle));
+  return data[13]-'0';
+}
+/* Every pixel the play-time layer draws for one control lies inside its ring. */
+static void ring_holds(struct keymap_overlay *h,uint32_t *pixels) {
+  memset(pixels,0,200*200*4);keymap_hints_paint(pixels,200,200,h);
+  int ink=0;
+  for(int y=0;y<200;++y)for(int x=0;x<200;++x)if(pixels[y*200+x]){
+    int dx=x-100,dy=y-100;assert(dx*dx+dy*dy<=28*28);
+    if(dx*dx+dy*dy<24*24&&pixels[y*200+x]!=0x1806080c)++ink;
+  }
+  assert(ink>0); /* and there is text in it, however narrow the glyph */
+}
+/* A control's own label: typed in its popup, drawn under its key. */
+static void test_labels(void) {
+  struct keymap_overlay f=fresh();char text[64];
+  struct object owner={.overlay=&f},pointer={.overlay_focus=&owner};
+  one_control(&f,KEYMAP_BASIC,500,350);f.baseline=f.model;
+  struct keymap_point *q=&f.model.points[0];
+  assert(!keymap_editor_dirty(&f)&&version_of(&f.model,0)==4);
+  /* Label is the first row under More, for every kind of control. */
+  int fields[40],count;f.popup_more=1;count=keymap_popup_fields(&f,fields);
+  assert(count>4&&fields[3]==KP_LABEL&&!strcmp(keymap_popup_name(&f,q,KP_LABEL),"Label")&&keymap_field_widget(KP_LABEL)==KW_KEY);
+  assert(!strcmp(keymap_popup_value(&f,q,KP_LABEL,text,sizeof(text)),"none"));
+  f.popup_more=0;count=keymap_popup_fields(&f,fields);
+  for(int i=0;i<count;++i)assert(fields[i]!=KP_LABEL);
+  assert(keymap_label_char(30,0)=='a'&&keymap_label_char(30,1)=='A'&&keymap_label_char(2,1)=='!'&&keymap_label_char(57,0)==' ');
+  assert(keymap_label_char(12,1)=='_'&&keymap_label_char(53,1)=='?'&&keymap_label_char(82,0)=='0');
+  assert(!keymap_label_char(60,0)&&!keymap_label_char(28,0)&&!keymap_label_char(15,0)&&!keymap_label_char(42,1)&&!keymap_label_char(300,0));
+  assert(!keymap_label_type(&f,'a')); /* not typing yet */
+  field(&pointer,&f,KP_LABEL,0);
+  assert(f.label_capture&&!f.label_length&&!f.binding_capture&&strstr(keymap_editor_hint(&f,text,sizeof(text)),"up to 12 characters"));
+  typed(&owner,36,1);press(&owner,22);press(&owner,50);press(&owner,25);
+  assert(!strcmp(f.label_text,"Jump")&&!strcmp(keymap_popup_value(&f,q,KP_LABEL,text,sizeof(text)),"Jump_"));
+  assert(q->key==44&&!keymap_point_text(q)[0]&&!keymap_editor_dirty(&f)); /* nothing changes until Enter */
+  /* While typing no key is a shortcut: not Del, not F6, not Backspace-undo. */
+  press(&owner,111);press(&owner,64);assert(f.model.count==1&&q->kind==KEYMAP_BASIC&&f.label_capture&&!strcmp(f.label_text,"Jump"));
+  press(&owner,14);assert(!strcmp(f.label_text,"Jum"));press(&owner,25);
+  /* Rejected: keys with no character, Ctrl/Alt chords, anything not printable ASCII. */
+  press(&owner,15);press(&owner,103);typed(&owner,30,4);typed(&owner,30,8);typed(&owner,47,4);
+  assert(!strcmp(f.label_text,"Jump")&&f.label_capture);
+  assert(!keymap_label_type(&f,31)&&!keymap_label_type(&f,127)&&!keymap_label_type(&f,0xe9)&&!keymap_label_type(&f,'\n')&&!strcmp(f.label_text,"Jump"));
+  /* Twelve characters, never a thirteenth. */
+  press(&owner,57);for(int i=0;i<20;++i)press(&owner,45);
+  assert(f.label_length==KEYMAP_LABEL_MAX&&!strcmp(f.label_text,"Jump xxxxxxx"));
+  press(&owner,28);
+  assert(!f.label_capture&&!strcmp(keymap_point_text(q),"Jump xxxxxxx")&&keymap_editor_dirty(&f)&&f.popup_open);
+  assert(version_of(&f.model,"label 0 ")==5);
+  /* One undo step; redo brings it back; without a label the profile is V4 again. */
+  press(&owner,14);assert(!keymap_point_text(q)[0]&&!keymap_editor_dirty(&f)&&version_of(&f.model,0)==4);
+  typed(&owner,21,4);assert(!strcmp(keymap_point_text(q),"Jump xxxxxxx")&&version_of(&f.model,0)==5);
+  /* Esc keeps the old label and does not leave the editor. */
+  f.model.selected=0;field(&pointer,&f,KP_LABEL,0);assert(f.label_capture&&f.label_length==12);
+  for(int i=0;i<12;++i)press(&owner,14);
+  press(&owner,30);press(&owner,1);
+  assert(!f.label_capture&&!strcmp(keymap_point_text(q),"Jump xxxxxxx")&&!f.confirm_discard&&!f.close_pending);
+  /* Spaces around it are dropped; an emptied label is removed. */
+  field(&pointer,&f,KP_LABEL,0);for(int i=0;i<12;++i)press(&owner,14);
+  press(&owner,57);press(&owner,57);press(&owner,30);press(&owner,57);press(&owner,48);press(&owner,57);press(&owner,96);
+  assert(!strcmp(keymap_point_text(q),"a b"));
+  field(&pointer,&f,KP_LABEL,0);for(int i=0;i<3;++i)press(&owner,14);
+  press(&owner,57);press(&owner,28);
+  assert(!keymap_point_text(q)[0]&&!keymap_editor_dirty(&f)&&version_of(&f.model,0)==4);
+  /* A click elsewhere keeps what was typed. */
+  field(&pointer,&f,KP_LABEL,0);press(&owner,36);press(&owner,24);at(&pointer,120,600);
+  assert(!f.label_capture&&!strcmp(keymap_point_text(q),"jo")&&f.model.count==1);
+  /* Ctrl+Shift+Q is text input's business here, not a scheme switch. */
+  f.model.selected=0;field(&pointer,&f,KP_LABEL,0);typed(&owner,16,5);assert(f.label_capture&&!f.status_error&&!keymap_switch_task);
+  press(&owner,1);
+  /* Drawn under the key in the editor; without one the type caption is back. */
+  uint32_t *plain=calloc(1000*700,4),*named=calloc(1000*700,4),*again=calloc(1000*700,4);assert(plain&&named&&again);
+  f.popup_open=0;f.model.selected=-1;keymap_status_clear(&f);
+  assert(keymap_model_set_label(&f.model,0,""));keymap_editor_paint(plain,1000,700,&f);
+  assert(keymap_model_set_label(&f.model,0,"Zz"));keymap_editor_paint(named,1000,700,&f);premultiplied(named,1000*700);
+  assert(keymap_model_set_label(&f.model,0,""));keymap_editor_paint(again,1000,700,&f);
+  int changed=0,outside=0;
+  for(int y=40;y<700;++y)for(int x=0;x<1000;++x)if(plain[y*1000+x]!=named[y*1000+x]){ /* below the bar, whose Save lights up */
+    ++changed;if(x<500-22||x>500+22||y<350+3||y>350+18)++outside;
+  }
+  assert(changed>8&&!outside&&!memcmp(plain,again,1000*700*4));
+  /* Text that is too wide is cut, with two dots, to the room it has. */
+  char cut[24];
+  assert(!strcmp(keymap_fit_text("Jump",1,40,cut,sizeof(cut)),"Jump"));
+  const char *wide=keymap_fit_text("WWWWWWWWWWWW",1,40,cut,sizeof(cut));
+  assert(keymap_text_width(wide,1)<=40&&strlen(wide)>=3&&!strcmp(wide+strlen(wide)-2,"..")&&wide[0]=='W');
+  assert(keymap_text_width(keymap_fit_text("Middle mouse",1,48,cut,sizeof(cut)),1)<=48);
+  /* While playing: every key name and the widest label stay inside the ring. */
+  static struct keymap_overlay h;h=(struct keymap_overlay){.passive=1};h.model.selected=-1;
+  uint32_t *pixels=calloc(200*200,4);assert(pixels);
+  assert(keymap_add(&h.model,100,100,200,200));struct keymap_point *k=&h.model.points[0];
+  for(int pass=0;pass<2;++pass){
+    assert(keymap_model_set_label(&h.model,0,pass?"WWWWWWWWWWWW":""));
+    k->source=KEYMAP_SOURCE_KEY;
+    for(int code=1;code<249;++code){k->key=code;ring_holds(&h,pixels);}
+    k->source=KEYMAP_SOURCE_MOUSE;
+    for(int code=272;code<=276;++code){k->key=code;ring_holds(&h,pixels);}
+    k->source=KEYMAP_SOURCE_KEY;k->key=30;
+  }
+  keymap_set_kind(k,KEYMAP_ZOOM);k->activation=KEYMAP_ZOOM_CTRL;assert(keymap_model_set_label(&h.model,0,""));ring_holds(&h,pixels);
+  assert(keymap_model_set_label(&h.model,0,"Zoom in/out!"));ring_holds(&h,pixels);
+  /* The label is the second line; without one a plain key has none. */
+  keymap_set_kind(k,KEYMAP_BASIC);k->source=KEYMAP_SOURCE_KEY;k->key=30;
+  assert(keymap_model_set_label(&h.model,0,""));memset(pixels,0,200*200*4);keymap_hints_paint(pixels,200,200,&h);
+  for(int y=107;y<116;++y)for(int x=85;x<116;++x)assert(pixels[y*200+x]==0x1806080c);
+  assert(keymap_model_set_label(&h.model,0,"Left"));memset(pixels,0,200*200*4);keymap_hints_paint(pixels,200,200,&h);
+  int ink=0;for(int y=105;y<118;++y)for(int x=80;x<121;++x)if(pixels[y*200+x]!=0x1806080c)++ink;
+  assert(ink>20);
+  free(plain);free(named);free(again);free(pixels);free(f.history);
+}
+/* Strength of the play-time hints: a stepper in Help, saved with the profile. */
+static void test_hint_opacity(void) {
+  struct keymap_overlay f=fresh();
+  struct object owner={.overlay=&f},pointer={.overlay_focus=&owner};
+  one_control(&f,KEYMAP_BASIC,500,350);f.popup_open=0;f.baseline=f.model;
+  struct keymap_bar b=keymap_bar_layout(&f,1000);struct keymap_help sheet=keymap_help_layout(1000,700);
+  assert(inside(sheet.less,1000,700)&&inside(sheet.more,1000,700)&&inside(sheet.sample,1000,700));
+  assert(sheet.less.x+sheet.less.w<=sheet.value.x&&sheet.value.x+sheet.value.w<=sheet.more.x&&sheet.more.x+sheet.more.w<=sheet.sample.x);
+  assert(sheet.less.y+sheet.less.h<=sheet.playback.y&&sheet.sample.x+sheet.sample.w<=sheet.box.x+sheet.box.w);
+  click(&pointer,b.help);assert(f.help_open);
+  assert(keymap_canvas_hit_at(&f,1000,700,sheet.less.x+3,sheet.less.y+3)==58&&keymap_canvas_hit_at(&f,1000,700,sheet.more.x+3,sheet.more.y+3)==59);
+  uint32_t *full=calloc(1000*700,4),*dim=calloc(1000*700,4);assert(full&&dim);
+  keymap_editor_paint(full,1000,700,&f);
+  /* Already at 100%: + does nothing, and nothing is undoable. */
+  click(&pointer,sheet.more);assert(f.help_open&&keymap_model_hint_opacity(&f.model)==100&&!keymap_editor_dirty(&f)&&f.history_index<=1);
+  click(&pointer,sheet.less);
+  assert(f.help_open&&keymap_model_hint_opacity(&f.model)==90&&keymap_editor_dirty(&f)); /* the sheet stays; Save lights up */
+  assert(version_of(&f.model,"hints 90\n")==5);
+  click(&pointer,sheet.more);assert(keymap_model_hint_opacity(&f.model)==100&&!keymap_editor_dirty(&f)&&version_of(&f.model,0)==4);
+  for(int i=0;i<6;++i)click(&pointer,sheet.less);
+  assert(keymap_model_hint_opacity(&f.model)==40);
+  /* The sample in the sheet follows at once. */
+  keymap_editor_paint(dim,1000,700,&f);premultiplied(dim,1000*700);
+  int differs=0,elsewhere=0;
+  for(int y=0;y<700;++y)for(int x=0;x<1000;++x)if(full[y*1000+x]!=dim[y*1000+x]){
+    if(keymap_contains(sheet.sample,x,y))++differs;
+    else if(!keymap_contains(sheet.value,x,y)&&!keymap_contains(sheet.less,x,y)&&!keymap_contains(sheet.more,x,y)&&y<b.bar.y+b.bar.h+4)continue; /* Undo/Save in the bar */
+    else if(!keymap_contains(sheet.value,x,y)&&!keymap_contains(sheet.less,x,y)&&!keymap_contains(sheet.more,x,y))++elsewhere;
+  }
+  assert(differs>40&&!elsewhere);
+  for(int i=0;i<6;++i)click(&pointer,sheet.less);
+  assert(keymap_model_hint_opacity(&f.model)==KEYMAP_HINT_OPACITY_MIN&&version_of(&f.model,"hints 10\n")==5); /* floor */
+  /* Each step is one undo. */
+  press(&owner,57);assert(!f.help_open);
+  press(&owner,14);assert(keymap_model_hint_opacity(&f.model)==20);
+  typed(&owner,21,4);assert(keymap_model_hint_opacity(&f.model)==10);
+  /* The editor's own controls stay at full strength whatever the setting. */
+  memset(full,0,1000*700*4);memset(dim,0,1000*700*4);
+  keymap_editor_paint(dim,1000,700,&f);assert(keymap_model_set_hint_opacity(&f.model,100));keymap_editor_paint(full,1000,700,&f);
+  for(int y=40;y<660;++y)for(int x=0;x<1000;++x)assert(full[y*1000+x]==dim[y*1000+x]);
+  /* While playing every marker pixel, lit or idle or switched off, is the
+   * full-strength pixel scaled; a notice is not scaled at all. */
+  static struct keymap_overlay h;uint32_t *a=calloc(400*300,4),*c=calloc(400*300,4);assert(a&&c);
+  static const int steps[]={90,50,30,10};
+  for(int state=0;state<3;++state)for(unsigned s=0;s<sizeof(steps)/sizeof(steps[0]);++s){
+    h=(struct keymap_overlay){.passive=1,.disabled=state==2};h.model.selected=-1;
+    assert(keymap_add(&h.model,100,200,400,300));h.model.points[0].key=30;
+    assert(keymap_add(&h.model,250,200,400,300));h.model.points[1].key=57;assert(keymap_model_set_label(&h.model,1,"Jump"));
+    if(state==1)h.active_keys[0]|=1u<<30;
+    memset(a,0,400*300*4);memset(c,0,400*300*4);
+    keymap_hints_paint(a,400,300,&h);
+    assert(keymap_model_set_hint_opacity(&h.model,steps[s]));keymap_hints_paint(c,400,300,&h);premultiplied(c,400*300);
+    /* Rings and fills scale exactly. Glyphs are blended over the scaled fill,
+     * so they sit between the scaled and the full-strength pixel. */
+    int marks=0,exact=0;
+    for(int i=0;i<400*300;++i){
+      uint32_t want=keymap_hint_pixel(a[i],steps[s]);
+      assert(!a[i]==!c[i]);
+      if(!a[i])continue;
+      ++marks;if(c[i]==want)++exact;
+      for(int shift=0;shift<32;shift+=8){
+        int got=(int)((c[i]>>shift)&255),full=(int)((a[i]>>shift)&255),scaled=(int)((want>>shift)&255);
+        assert(got<=full+1&&got>=scaled-6);
+      }
+    }
+    assert(marks>2*2000&&exact*100>=marks*90);
+    h.notice_ticks=40;snprintf(h.notice,sizeof(h.notice),"Controls: Ranked matches");
+    memset(a,0,400*300*4);memset(c,0,400*300*4);
+    keymap_hints_paint(c,400,300,&h);assert(keymap_model_set_hint_opacity(&h.model,100));keymap_hints_paint(a,400,300,&h);
+    int notice=0;
+    for(int y=0;y<150;++y)for(int x=0;x<400;++x){assert(a[y*400+x]==c[y*400+x]);if(a[y*400+x])++notice;}
+    assert(notice>500);
+  }
+  assert(keymap_hint_pixel(0xff8de8ff,100)==0xff8de8ff&&keymap_hint_pixel(0xff8de8ff,50)==0x80477480&&keymap_hint_pixel(0x70355c70,5)==keymap_hint_pixel(0x70355c70,10));
+  /* "Mouse locked" has to stay readable: it fades, but never below half. */
+  memset(a,0,400*300*4);memset(c,0,400*300*4);
+  keymap_lock_paint(a,400,300,8,"Mouse locked - press F5 to release",100);keymap_lock_paint(c,400,300,8,"Mouse locked - press F5 to release",70);
+  int edge=0;while(edge<400&&!a[18*400+edge])++edge;
+  assert(edge<200&&a[18*400+edge+4]==0xc0101820&&c[18*400+edge+4]==keymap_hint_pixel(0xc0101820,70));
+  for(int i=0;i<400*300;++i)assert(!a[i]==!c[i]&&(c[i]>>24)<=(a[i]>>24));
+  memset(a,0,400*300*4);keymap_lock_paint(a,400,300,8,"Mouse locked - press F5 to release",10);
+  memset(c,0,400*300*4);keymap_lock_paint(c,400,300,8,"Mouse locked - press F5 to release",50);
+  assert(!memcmp(a,c,400*300*4)&&a[18*400+200]);
+  free(full);free(dim);free(a);free(c);free(f.history);
+}
+/* Controls under the top bar or the "+ Add" tab can still be seen and taken. */
+static void test_covered_controls(void) {
+  struct keymap_overlay f=fresh();
+  struct object owner={.overlay=&f},pointer={.overlay_focus=&owner};
+  one_control(&f,KEYMAP_BASIC,400,10);f.popup_open=0;f.model.selected=-1;f.baseline=f.model;
+  struct keymap_point *q=&f.model.points[0];
+  struct keymap_bar b=keymap_bar_layout(&f,1000);
+  assert(keymap_contains(b.bar,400,10)&&keymap_canvas_hit_at(&f,1000,700,400,10)==-1);
+  uint32_t *pixels=calloc(1000*700,4);assert(pixels);
+  keymap_editor_paint(pixels,1000,700,&f);
+  assert(pixels[10*1000+400]!=pixels[10*1000+300]); /* drawn over the bar, not under it */
+  at(&pointer,400,20);assert(f.model.selected==0&&!f.save_pending&&!f.close_pending); /* its body, through the bar */
+  pointer.csd_x=400;pointer.csd_y=20;keymap_overlay_button(&pointer,272,1);assert(f.dragging);
+  pointer.csd_x=420;pointer.csd_y=220;keymap_overlay_motion(&pointer);keymap_overlay_button(&pointer,272,0);
+  assert(q->ny>keymap_normalize(150,700)&&keymap_editor_dirty(&f));
+  /* The bar's buttons keep working with a control behind them. */
+  q->nx=keymap_normalize(b.help.x+b.help.w/2,1000);q->ny=keymap_normalize(12,700);f.model.selected=-1;
+  click(&pointer,b.help);assert(f.help_open&&f.model.selected==-1);press(&owner,57);
+  /* The collapsed "+ Add" tab steps down past a control in its corner. */
+  struct keymap_strip rest=keymap_strip_layout(&f,1000,700);
+  q->nx=keymap_normalize(970,1000);q->ny=keymap_normalize(46,700);
+  struct keymap_strip moved=keymap_strip_layout(&f,1000,700);
+  assert(rest.tab.y==34&&moved.tab.x==rest.tab.x&&moved.tab.y>=46+28&&inside(moved.tab,1000,700));
+  assert(keymap_canvas_hit_at(&f,1000,700,970,46)!=38&&keymap_canvas_hit_at(&f,1000,700,moved.tab.x+5,moved.tab.y+5)==38);
+  f.model.selected=-1;at(&pointer,970,56);assert(f.model.selected==0&&!f.strip_open);
+  click(&pointer,moved.tab);assert(f.strip_open);f.strip_open=0;
+  /* With no room below, it stays where it was rather than leave the window. */
+  f.piece.height=300;q->ny=keymap_normalize(46,300);
+  for(int y=40;y<300;y+=30){q->ny=keymap_normalize(y,300);assert(inside(keymap_strip_layout(&f,1000,300).tab,1000,300));}
+  free(pixels);free(f.history);
+}
 int main(int argc, char **argv) {
+  test_labels();
+  test_hint_opacity();
+  test_covered_controls();
   test_authoring();
   test_escape_and_discard();
   test_singletons();
@@ -1195,7 +1432,8 @@ int main(int argc, char **argv) {
   test_classic_ui(500, 299);
   test_classic_ui(300, 120);
   static const char *modes[]={"--render","--hints","--hints-off","--lock","--palette","--strip","--more","--fps","--skill","--movement","--placing","--waiting",
-    "--confirm","--hidden","--panel","--conflict","--popup","--popup-more","--menu","--help","--empty","--camera","--edge"};
+    "--confirm","--hidden","--panel","--conflict","--popup","--popup-more","--menu","--help","--empty","--camera","--edge",
+    "--labels","--label-entry","--hints-labels","--hints-dim","--hints-switched","--help-dim","--schemes","--switch-confirm","--covered","--zoom-ctrl"};
   int known=0;
   for(unsigned i=0;argc>1&&i<sizeof(modes)/sizeof(modes[0]);++i)if(!strcmp(argv[1],modes[i]))known=1;
   if (known) {
@@ -1251,6 +1489,26 @@ int main(int argc, char **argv) {
       if(q->kind==KEYMAP_SKILL){q->key=16;q->cancel_key=19;q->cancel_x=50000;q->cancel_y=12000;}
     }
     if(!strcmp(argv[1],"--lock")){f.model=(struct keymap_model){.selected=-1};keymap_editor_fps(&f,w/2,h/2);f.status[0]=0;f.lock_hint=1;}
+    /* Labels, hint opacity, schemes and controls under the chrome. */
+    static const char *labels[]={"","Left","Reload 12345","","Jump","Inventory"};
+    if(strstr(argv[1],"label")||!strcmp(argv[1],"--hints-dim"))for(int i=0;i<6;++i)assert(keymap_model_set_label(&f.model,i,labels[i]));
+    if(!strcmp(argv[1],"--label-entry")){f.popup_open=1;f.popup_more=1;keymap_label_begin(&f);f.label_length=0;f.label_text[0]=0;
+      for(const char *c="Double jump";*c;++c)assert(keymap_label_type(&f,*c));}
+    if(!strcmp(argv[1],"--hints-labels"))assert(keymap_model_set_hint_opacity(&f.model,60));
+    if(!strcmp(argv[1],"--hints-dim")){assert(keymap_model_set_hint_opacity(&f.model,20));f.lock_hint=1;
+      keymap_add(&f.model,w/2,h/5,w,h);keymap_set_kind(&f.model.points[6],KEYMAP_LOOK);f.model.points[6].key=63;f.model.points[6].activation=KEYMAP_CAMERA_AUTO;}
+    if(!strcmp(argv[1],"--hints-switched")){f.notice_ticks=60;snprintf(f.notice,sizeof(f.notice),"Controls: Ranked matches");}
+    if(!strcmp(argv[1],"--help-dim")){f.help_open=1;assert(keymap_model_set_hint_opacity(&f.model,40));}
+    if(!strcmp(argv[1],"--schemes")||!strcmp(argv[1],"--switch-confirm")){
+      static const char *names[]={"Default","Ranked matches","Left-handed","A name as long as a scheme name is allowed to be"};
+      f.schemes.count=4;f.schemes.selected=1;
+      for(int i=0;i<4;++i){snprintf(f.schemes.name[i],sizeof(f.schemes.name[i]),"%s",names[i]);snprintf(f.schemes.id[i],sizeof(f.schemes.id[i]),i?"s-%032d":"default",i);}
+      snprintf(f.scheme,sizeof(f.scheme),"%s",names[1]);f.model.selected=-1;
+      f.scheme_open=argv[1][3]=='c';f.confirm_switch=!f.scheme_open;}
+    if(!strcmp(argv[1],"--covered")){f.model.points[4].nx=keymap_normalize(w/3,w);f.model.points[4].ny=keymap_normalize(9,h);
+      f.model.points[5].nx=keymap_normalize(w-30,w);f.model.points[5].ny=keymap_normalize(46,h);f.model.selected=4;}
+    if(!strcmp(argv[1],"--zoom-ctrl")){keymap_add(&f.model,w/2,h/4,w,h);keymap_set_kind(&f.model.points[6],KEYMAP_ZOOM);f.model.points[6].activation=KEYMAP_ZOOM_CTRL;
+      keymap_add(&f.model,w/2+90,h/4,w,h);f.model.points[7].source=KEYMAP_SOURCE_MOUSE;f.model.points[7].key=274;f.model.selected=6;}
     if(!strcmp(argv[1],"--hints-off")){f.disabled=1;f.notice_ticks=60;snprintf(f.notice,sizeof(f.notice),"Controls off - F3 turns them on");}
     if(!strncmp(argv[1],"--hints",7)||!strcmp(argv[1],"--lock")) {
       f.passive=1;if(!f.disabled)f.active_keys[17/32]=1u<<(17%32);
