@@ -1729,6 +1729,40 @@ static void *task_worker(void *unused) {
         last_snap_width = tasks[i].width;
       }
     }
+    /* Android 16 and later place a freeform task again when an activity of
+     * another package starts in it (Settings opening its search): the task
+     * takes Android's default desktop size while its window keeps the user's,
+     * and the content is drawn beside the window. Ask for the window's size
+     * again, once for each size Android chose. */
+    static int drift_task[8], drift_w[8], drift_h[8], drift_next;
+    for (int i = 0; i < count && !presentation_is_full(); i++) {
+      if (opening[i] || first_open[i] || tasks[i].width < 64 || tasks[i].height < 64) continue;
+      if (resize_mode_worker_fixed(tasks[i].package)) continue;
+      int seen = 0, same_package = 0, windows = 0, want_w = 0, want_h = 0;
+      for (int j = 0; j < 8; j++)
+        if (drift_task[j] == tasks[i].id && drift_w[j] == tasks[i].width && drift_h[j] == tasks[i].height) seen = 1;
+      if (seen) continue;
+      for (int j = 0; j < count; j++) if (!strcmp(tasks[j].package, tasks[i].package)) same_package++;
+      if (same_package != 1) continue;
+      pthread_mutex_lock(mutex);
+      for (struct object *o = objects; o; o = o->next)
+        if (o->app && o->app_id && !o->full_ui && !strcmp(o->app_id, tasks[i].package)) {
+          windows++;
+          if (o->fit_delivered_w > 0 && o->fit_delivered_h > 0 && window_fit_enabled(o) &&
+              !snap_resize_protected(o) && !initial_layout_pending(o)) {
+            want_w = resize_task_width(logical_to_task(o->fit_delivered_w), resize_uses_nvidia());
+            want_h = logical_to_task(o->fit_delivered_h);
+          }
+        }
+      pthread_mutex_unlock(mutex);
+      if (windows != 1 || want_w < 64 || want_h < 64 || (want_w == tasks[i].width && want_h == tasks[i].height)) continue;
+      if (submit_resize_request(tasks[i].id, want_w, want_h)) {
+        __android_log_print(4, "AnvilDroid", "task %d resized by Android to %dx%d, restoring %dx%d",
+                            tasks[i].id, tasks[i].width, tasks[i].height, want_w, want_h);
+        drift_task[drift_next] = tasks[i].id; drift_w[drift_next] = tasks[i].width; drift_h[drift_next] = tasks[i].height;
+        drift_next = (drift_next + 1) % 8;
+      }
+    }
     window_feedback_poll();
     profile_poll();
     /* A static app can stop committing while the IO worker reads its
