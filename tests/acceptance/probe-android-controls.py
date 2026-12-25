@@ -161,22 +161,30 @@ def finger_samples(lines):
     return samples
 
 def assert_look_rebase(lines,center_x,center_y):
+    # A motion that leaves the camera region drags the finger to the region's
+    # edge, lifts it there, lands it on the authored centre and carries on with
+    # the rest of the same motion: once for every region the motion is long (at
+    # most eight in one event). Returns the number of lifts.
     samples=finger_samples(lines)
     actions=[sample[0] for sample in samples]
-    require(actions.count('UP')==1 and actions.count('DOWN')==1,
-            'Look edge requires exactly one lift and restart')
-    up=actions.index('UP')
-    require(up+1<len(actions) and actions[up+1]=='DOWN',
-            'Look edge inserted motion between UP and center DOWN')
-    require(all(action=='MOVE' for action in actions[:up]),
-            'Look edge emitted unexpected events before lifting')
-    require(up+2==len(actions),'Look edge emitted unexpected events after restart')
-    require(abs(samples[up+1][2]-center_x)<=2 and abs(samples[up+1][3]-center_y)<=2,
-            'Look did not restart at authored center')
-    # This scenario crosses the right edge: any pre-lift movement must keep
-    # moving right, never drag back to center before lifting.
-    require(all(samples[index][2]>=samples[index-1][2]-1 for index in range(1,up+1)),
-            'Look edge emitted reverse motion before lifting')
+    lifts=actions.count('UP')
+    require(1<=lifts<=8 and actions.count('DOWN')==lifts,
+            'Look edge requires one restart for every lift')
+    require(all(action in ('MOVE','UP','DOWN') for action in actions),
+            'Look edge emitted unexpected events')
+    for index,action in enumerate(actions):
+        if action=='UP':
+            require(index+1<len(actions) and actions[index+1]=='DOWN',
+                    'Look edge inserted motion between UP and center DOWN')
+        if action=='DOWN':
+            require(index>0 and actions[index-1]=='UP','Look edge restarted without lifting')
+            require(abs(samples[index][2]-center_x)<=2 and abs(samples[index][3]-center_y)<=2,
+                    'Look did not restart at authored center')
+        # This scenario crosses the right edge: every drag keeps moving right,
+        # before a lift and after a restart, never back towards the centre.
+        if action!='DOWN' and index>0:
+            require(samples[index][2]>=samples[index-1][2]-1,'Look edge emitted reverse motion')
+    return lifts
 
 def editor_attachment(lines,runtime,interactive=True):
     # Android app_id can be the bare package; logs come only from the
@@ -771,12 +779,15 @@ def main():
         base=finger_samples(camera)[0]
         require(any(sample[2]>base[2]+1 and abs(sample[3]-base[3])<=2 for sample in finger_samples(delta)),
                 'Look did not apply positive horizontal displacement')
-        edge=v3_stage('v3-look-edge',v3_move(360,320),lambda rows:action_count(rows,'UP')==1 and action_count(rows,'DOWN')==1)
+        # One pointer jump may be several camera regions long: each crossing
+        # is a lift and a restart, all sent while that one motion is handled.
+        edge=v3_stage('v3-look-edge',v3_move(360,320),
+                      lambda rows:action_count(rows,'UP')>=1 and action_count(rows,'DOWN')==action_count(rows,'UP'),settle=.3)
         camera+=edge
         edge_samples=finger_samples(edge)
-        assert_look_rebase(edge,base[2],base[3])
+        restarts=assert_look_rebase(edge,base[2],base[3])
         camera+=v3_stage('v3-look-release',['keyup','l'],lambda rows:action_count(rows,'UP')==1)
-        v3_finish('v3-look-delta-rebase',camera,downs=2,peak=1)
+        v3_finish('v3-look-delta-rebase',camera,downs=1+restarts,peak=1)
         v3_stage('v3-combined-position',v3_move(220,320))
         combined=v3_stage('v3-combined-joystick',['keydown','w'],lambda rows:action_count(rows,'DOWN')==1)
         combined+=v3_stage('v3-combined-look',['keydown','l'],lambda rows:any('activeAfter=2' in row for row in observed(rows)))
@@ -837,6 +848,17 @@ def main():
                     bx,by=editor_targets(ew,eh)['palette_basic']
                     extra=v3_stage(label+'-basic',v3_move(top[0]+ox+bx,top[1]+oy+by)+['click','1'],settle=.2)
                     require(not observed(extra),label+': palette click leaked Android input');rows+=extra
+                return rows
+            def editor_discard(label,asked=None):
+                # A changed draft asks "Discard unsaved changes?" before it
+                # closes: Enter is Discard, Esc is Keep editing. From an idle
+                # draft (no placement, key capture or number entry in progress)
+                # Esc raises the question, so leaving needs no toolbar or dialog
+                # coordinates. Pass the rows of a step that has already raised
+                # it, such as a click on Cancel, as `asked`.
+                rows=list(asked) if asked is not None else v3_stage(label+'-ask',['key','Escape'],settle=.2)
+                rows+=v3_stage(label+'-discard',['key','Return'],settle=.3)
+                require(not observed(rows),label+': discarding the draft leaked Android input')
                 return rows
             geometry,top,editor_logs=editor_open('v3-editor-open')
             ox,oy,ew,eh=geometry;buttons=editor_targets(ew,eh)
@@ -902,7 +924,10 @@ def main():
             cancel_logs+=editor_click('v3-editor-cancel-change',geometry,top,buttons['tap'])
             after_change=button_pixels('v3-editor-cancel-after')
             require(after_change!=before_change,'Visible editor mode change had no rendered effect')
-            cancel_logs+=editor_click('v3-editor-cancel-exit',geometry,top,buttons['cancel'])
+            # This step is about the visible Cancel button, so it is clicked;
+            # the question it raises on the changed draft is answered by key.
+            cancel_logs+=editor_discard('v3-editor-cancel-exit',
+                                        editor_click('v3-editor-cancel-exit',geometry,top,buttons['cancel']))
             require(editor_bytes()==saved,'Editor Cancel changed exact saved bytes')
             recovery=v3_stage('v3-editor-cancel-down',['keydown','z'],lambda rows:action_count(rows,'DOWN')==1)
             recovery+=v3_stage('v3-editor-cancel-up',['keyup','z'],lambda rows:gesture_complete(recovery+rows))

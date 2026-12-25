@@ -229,6 +229,179 @@ static void test_automatic_camera(void) {
   assert(!keymap_capture_active(&owner)&&!map_count);
   objects=0;
 }
+/* Locked Mouse camera beside a joystick, two Taps and a Shoot button: the
+ * profile of a shooter. The camera finger works inside a region 8192 either
+ * side of its centre, 58 of this task's 464 pixels. */
+enum { CAMERA_KEY=38, ALT=56, STICK_X=12000, FIRE_X=55000 };
+static void play_setup(int drag_shot) {
+  capture_setup();sequence_count=0;
+  struct keymap_point *p=profile.model.points;profile.model.count=5;
+  p[0].activation=KEYMAP_CAMERA_TOGGLE;p[0].suspend_key=ALT;
+  p[1]=(struct keymap_point){.nx=STICK_X,.ny=50000};keymap_set_kind(&p[1],KEYMAP_DPAD);p[1].ramp_ms=0;
+  p[2]=(struct keymap_point){.key=16,.nx=50000,.ny=8000};keymap_set_kind(&p[2],KEYMAP_BASIC);
+  p[3]=(struct keymap_point){.key=18,.nx=58000,.ny=8000};keymap_set_kind(&p[3],KEYMAP_BASIC);
+  p[4]=(struct keymap_point){.key=272,.source=KEYMAP_SOURCE_MOUSE,.nx=FIRE_X,.ny=50000};
+  keymap_set_kind(&p[4],KEYMAP_BASIC);p[4].end_mode=KEYMAP_END_HOLD;p[4].drag_shot=drag_shot;
+  assert(keymap_valid(&profile.model,1)&&p[0].look_width==8192&&p[2].duration==50);
+  if(!fake_ms)fake_ms=900000;
+  fake_ms+=5000;
+}
+static int play_key(int key,int state){return scrcpy_mapping_key(&owner,&profile,key,state);}
+static void play_move(int dx,int dy){keymap_relative_motion(0,&relative_proxy,0,0,0,0,dx,dy);}
+static int play_lock(void) {
+  play_key(CAMERA_KEY,1);play_key(CAMERA_KEY,0);
+  int before=sequence_count;
+  keymap_locked(0,&lock_proxy);
+  assert(keymap_capture_active(&owner)&&sequence_count==before+1&&last[1]==0);
+  return last[9];
+}
+static int play_count(int from,int action,int pointer) {
+  int n=0;
+  for(int i=from;i<sequence_count;++i)if(sequence[i][1]==action&&sequence[i][9]==pointer)++n;
+  return n;
+}
+/* Each camera lift is at once followed by its landing on the centre. */
+static int play_recentres(int camera,int cx,int cy) {
+  int n=0;
+  for(int i=0;i<sequence_count;++i)if(sequence[i][9]==camera&&sequence[i][1]==1&&i+1<sequence_count) {
+    assert(sequence[i+1][9]==camera&&sequence[i+1][1]==0&&sequence_time[i+1]==sequence_time[i]);
+    assert(stream_pixel(i+1,0)==cx&&stream_pixel(i+1,1)==cy);++n;
+  }
+  return n;
+}
+static void test_camera_play(void) {
+  int lifts,cancels;
+  /* 1. W held, the mouse turning through twenty regions, Q and E tapped all
+   * the while: only the camera finger lifts for its recentres, the Taps last
+   * their time, the joystick is one unbroken contact. */
+  play_setup(0);
+  int camera=play_lock(),cx=stream_pixel(0,0),cy=stream_pixel(0,1);
+  assert(cx==760+232&&cy==154+412);
+  play_key(17,1);int stick=last[9];assert(stick!=camera&&map_count==2);
+  long down_at[10]={0};int taps=0;
+  for(int n=0;n<400;++n) {
+    fake_ms+=4;play_move(3*256,(n%7-3)*64);
+    if(n%4==0)scrcpy_mapping_tick();
+    int key=n%50==10?16:n%50==30?18:0;
+    if(key)assert(play_key(key,1)&&last[1]==0&&last[9]!=camera&&last[9]!=stick);
+    if(n%50==12)play_key(16,0); /* Q let go after 8 ms */
+    if(n%50==49)play_key(18,0); /* E held 76 ms, past its 50 ms Tap */
+  }
+  for(int i=0;i<4;++i){fake_ms+=16;scrcpy_mapping_tick();}
+  assert(map_count==2&&stream_fingers(0,&lifts,&cancels)==2&&!cancels);
+  int turns=play_recentres(camera,cx,cy);
+  assert(turns==20&&play_count(0,1,camera)==20&&play_count(0,0,camera)==21);
+  assert(play_count(0,0,stick)==1&&play_count(0,1,stick)==0&&play_count(0,2,stick)==1);
+  for(int i=0;i<sequence_count;++i) {
+    int id=sequence[i][9];
+    assert(sequence[i][0]==2&&!sequence[i][2]&&id<4);
+    if(id==camera||id==stick)continue;
+    if(sequence[i][1]==0)down_at[id]=sequence_time[i];
+    if(sequence[i][1]!=1)continue;
+    long lasted=sequence_time[i]-down_at[id];
+    assert(lasted>=50&&lasted<50+16);++taps; /* its duration, to the next poll */
+  }
+  assert(taps==16&&lifts==turns+taps);
+  /* The camera never leaves its region, and never jumps back within a drag. */
+  for(int i=1;i<sequence_count;++i)if(sequence[i][9]==camera) {
+    assert(stream_pixel(i,0)>=cx&&stream_pixel(i,0)<=cx+58&&stream_pixel(i,1)>=cy-101&&stream_pixel(i,1)<=cy+101);
+  }
+  play_key(17,0);assert(map_count==1&&last[1]==1&&last[9]==stick);
+  play_key(CAMERA_KEY,1);play_key(CAMERA_KEY,0);
+  assert(!map_count&&last[1]==1&&last[9]==camera&&!keymap_capture.owner);
+  assert(!stream_fingers(0,&lifts,&cancels)&&!cancels);
+  /* 2. Shoot held on its own finger while the mouse sweeps through eight
+   * regions: the fire finger goes down once and up once, and does not move. */
+  play_setup(0);camera=play_lock();
+  assert(absolute_pointer_button(&pointer,272,1)&&map_count==2&&last[1]==0);
+  int fire=last[9],fire_x=stream_pixel(sequence_count-1,0);
+  assert(fire!=camera&&fire_x==760+(463*FIRE_X+32767)/65535);
+  for(int n=0;n<100;++n){fake_ms+=4;play_move(5*256,0);if(n%4==0)scrcpy_mapping_tick();}
+  assert(play_recentres(camera,cx,cy)==8&&play_count(0,0,fire)==1&&play_count(0,2,fire)==0&&play_count(0,1,fire)==0);
+  assert(map_advanced[camera].down&&map_advanced[fire].down);
+  assert(absolute_pointer_button(&pointer,272,0)&&map_count==1&&last[1]==1&&last[9]==fire);
+  play_move(256,0);assert(last[1]==2&&last[9]==camera);
+  play_key(CAMERA_KEY,1);play_key(CAMERA_KEY,0);
+  assert(!map_count&&!stream_fingers(0,&lifts,&cancels)&&lifts==10&&!cancels);
+  /* With "drag to aim" the Shoot finger itself is the camera while it is
+   * held, so it is this finger that lifts and lands at its own spot. */
+  play_setup(1);camera=play_lock();
+  assert(absolute_pointer_button(&pointer,272,1)&&map_count==2&&!map_advanced[camera].down);
+  fire=last[9];int quiet=play_count(0,2,camera);
+  for(int n=0;n<100;++n){fake_ms+=4;play_move(5*256,0);}
+  assert(play_recentres(fire,fire_x,154+(823*50000+32767)/65535)==8&&play_count(0,2,camera)==quiet);
+  assert(absolute_pointer_button(&pointer,272,0)&&map_count==1&&map_advanced[camera].down&&last[1]==0&&last[9]==camera);
+  play_key(CAMERA_KEY,1);play_key(CAMERA_KEY,0);
+  assert(!map_count&&!stream_fingers(0,&lifts,&cancels)&&!cancels);
+  /* 3. One flick of 300 pixels turns exactly as far as 300 moves of one. */
+  int final[2],crossed[2];
+  for(int fast=0;fast<2;++fast) {
+    play_setup(0);camera=play_lock();
+    if(fast)play_move(300*256,0);
+    else for(int n=0;n<300;++n){fake_ms+=1;play_move(256,0);}
+    final[fast]=map_advanced[camera].lx;crossed[fast]=play_recentres(camera,cx,cy);
+    assert(map_advanced[camera].down&&stream_fingers(0,&lifts,&cancels)==1&&lifts==crossed[fast]);
+    scrcpy_mapping_cancel();
+  }
+  assert(crossed[0]==5&&crossed[1]==5&&final[0]==final[1]);
+  assert(final[1]==32768+(int)(300LL*65535/464)-5*8192);
+  /* Vertical and backwards alike. */
+  for(int fast=0;fast<2;++fast) {
+    play_setup(0);camera=play_lock();
+    if(fast)play_move(-150*256,-400*256);
+    else for(int n=0;n<50;++n){fake_ms+=1;play_move(-3*256,-8*256);}
+    final[fast]=map_advanced[camera].ly;crossed[fast]=play_recentres(camera,cx,cy);
+    assert(map_advanced[camera].lx<=32768&&map_advanced[camera].ly<=32768);
+    scrcpy_mapping_cancel();
+  }
+  assert(crossed[0]==3&&crossed[1]==3&&final[0]-final[1]>=-3&&final[0]-final[1]<=3);
+  /* One event crosses eight regions at most; what lies beyond is dropped. */
+  play_setup(0);camera=play_lock();play_move(3000*256,0);
+  assert(play_recentres(camera,cx,cy)==8&&sequence_count==1+3*8&&map_advanced[camera].lx==32768&&map_advanced[camera].down);
+  scrcpy_mapping_cancel();
+  /* 4. Leaving camera lock, in every state it can be in. The lock key lifts
+   * what the camera holds and nothing else; Escape and the compositor taking
+   * the lock away cancel everything. No finger is left down either way. */
+  enum { REQUESTED, DOWN, RECENTRED, FIRING, DRAG_FIRING, SUSPENDED, PHASES };
+  for(int how=0;how<3;++how)for(int phase=0;phase<PHASES;++phase) {
+    play_setup(phase==DRAG_FIRING);
+    play_key(17,1);stick=last[9];
+    if(phase==REQUESTED){play_key(CAMERA_KEY,1);play_key(CAMERA_KEY,0);assert(sequence_count==2&&map_count==2);camera=-1;}
+    else camera=play_lock();
+    if(phase==RECENTRED){play_move(60*256,0);assert(last[1]==2&&play_count(0,1,camera)==1);}
+    if(phase==FIRING||phase==DRAG_FIRING){absolute_pointer_button(&pointer,272,1);play_move(20*256,0);assert(map_count==3);}
+    if(phase==SUSPENDED){play_key(ALT,1);assert(map_count==2&&last[1]==1&&last[9]==camera&&!keymap_capture.owner);}
+    int from=sequence_count;
+    if(how==0) {
+      play_key(CAMERA_KEY,1);play_key(CAMERA_KEY,0);
+      /* Camera (or the Shoot finger dragging for it) up; joystick untouched. */
+      int expect=phase==REQUESTED||phase==SUSPENDED?0:1;
+      assert(sequence_count==from+expect&&!keymap_capture.owner);
+      if(expect)assert(last[1]==1&&last[9]==(phase==DRAG_FIRING?2:camera));
+      assert(map_count==(phase==FIRING?2:1)&&map_advanced[stick].down);
+    } else {
+      if(how==1)assert(scrcpy_mapping_escape());
+      else if(phase==REQUESTED||phase==SUSPENDED)scrcpy_mapping_cancel(); /* no lock to lose */
+      else keymap_unlocked(0,&lock_proxy);
+      assert(sequence_count==from+1&&last[1]==3&&!map_count&&!keymap_capture.owner);
+    }
+    /* A late grant, more motion, polls, and the keys coming up at last. */
+    from=sequence_count;
+    keymap_locked(0,&lock_proxy);play_move(40*256,10*256);
+    for(int i=0;i<5;++i){fake_ms+=50;scrcpy_mapping_tick();}
+    assert(sequence_count==from);
+    play_key(ALT,0);absolute_pointer_button(&pointer,272,0);play_key(17,0);
+    for(int i=0;i<5;++i){fake_ms+=50;scrcpy_mapping_tick();}
+    assert(!map_count&&!keymap_capture.owner&&!stream_fingers(0,&lifts,&cancels)&&cancels==(how?1:0));
+    assert(sequence_count==from+(how?0:phase==FIRING?2:1));
+    /* Unlocked, the left button is a finger at the pointer and lifts as one. */
+    absolute_pointer_update(&pointer,810*256,234*256,1);from=sequence_count;
+    assert(absolute_pointer_button(&pointer,272,1)&&map_count==1&&map_advanced[0].point.kind==KEYMAP_MOUSE_TOUCH);
+    assert(absolute_pointer_button(&pointer,272,0)&&!map_count&&sequence_count==from+2&&last[1]==1);
+    assert(!stream_fingers(0,&lifts,&cancels));
+  }
+  fake_ms=0;objects=0;
+}
 int main(void) {
   test_subsurface_capture();
   test_try_escape_free_touch();
@@ -344,5 +517,6 @@ int main(void) {
   assert(!map_count&&map_drag_slot==-1&&!keymap_capture.owner);
   before=packets;absolute_pointer_button(&pointer,272,0);assert(packets==before);
   test_automatic_camera();
+  test_camera_play();
   return 0;
 }

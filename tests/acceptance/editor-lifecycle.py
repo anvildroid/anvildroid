@@ -110,7 +110,8 @@ def exercise(c):
     playback('editor-life-empty-try-fresh','j')
     quiet('editor-life-empty-try-return',['key','Escape'])
     require(saved_bytes()==empty,'Returning from Try persisted the draft')
-    click('editor-life-empty-try-cancel',geometry,frame,buttons['cancel'])
+    # Back in the editor with one unsaved control: Esc asks, Enter discards.
+    c['editor_discard']('editor-life-empty-try-cancel')
     require(saved_bytes()==empty,'Cancelling the first draft changed empty persisted bytes')
     record('editor-life-empty-try-keyboard-focus',empty_profile_preserved=True,
            stationary_pointer=True,held_refocus_suppressed=True,fresh_press_recovered=True)

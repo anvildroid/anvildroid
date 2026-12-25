@@ -12,6 +12,7 @@ def exercise(c):
     require=c['require'];stage=c['v3_stage'];finish=c['v3_finish']
     request=c['request'];saved_bytes=c['editor_bytes'];open_editor=c['editor_open']
     click=c['editor_click'];targets=c['editor_targets'];count=c['action_count']
+    discard=c['editor_discard']
     observed=c['observed'];complete=c['gesture_complete'];results=c['results']
     output=c['args'].output;runtime=c['m']['id'];package=c['PACKAGE']
     run=c['run'];guest=c['guest']
@@ -157,7 +158,9 @@ def exercise(c):
         require(envelope['profile']==original_bytes and saved_bytes()==before,
                 'Read-only export included unsaved draft or changed profile')
         reject('schemes-editor-mutation-refused','select',r'editor|save or cancel',empty)
-        click('schemes-editor-cancel',geometry,frame,buttons['cancel']);editing=False
+        # The draft is changed and idle (its key is bound): Esc asks whether
+        # to discard it and Enter confirms.
+        discard('schemes-editor-cancel');editing=False
         require(saved_bytes()==original_bytes,'Editor Cancel changed exact scheme bytes')
         playback('schemes-editor-cancel-restored',key)
         record('schemes-editor-read-write-guard',list_allowed=True,export_allowed=True,
@@ -192,7 +195,12 @@ def exercise(c):
         # Restore only through the authenticated API; do not rewrite active files
         # behind the editor or discard any scheme that existed before this test.
         if editing:
-            stage('schemes-cleanup-editor',['key','Escape','key','Escape','key','Escape'],settle=.3)
+            # The editor may be anywhere: placing, capturing a key, idle with a
+            # changed draft, or already asking. Esc backs out of one step or
+            # raises "Discard unsaved changes?", and Enter answers Discard; Esc
+            # alone would answer Keep editing and leave the editor open. Enter
+            # does nothing in an idle editor, so three rounds close every case.
+            stage('schemes-cleanup-editor',['key','Escape','key','Return']*3,settle=.3)
         api('schemes-cleanup-list','list')
         if state['selected']!=original_id:
             api('schemes-cleanup-original','select',original_id)

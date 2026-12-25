@@ -33,6 +33,264 @@ static void setup(struct object *s,struct keymap_overlay *h,int kind) {
   if(kind==KEYMAP_LOOK){h->model.points[0].look_width=8192;h->model.points[0].look_height=8192;h->model.points[0].sensitivity_x=h->model.points[0].sensitivity_y=100;}
   assert(keymap_valid(&h->model,1));
 }
+/* A window with one control of every lasting sort, for the scenarios below. */
+enum { RICH_NOTCH=2560 };
+static struct proxy rich_root;
+static struct object rich_s,rich_pointer,rich_keyboard;
+static struct keymap_overlay rich_h;
+static void rich_setup(void) {
+  static void (*callbacks[])(void)={0,0,(void (*)(void))keyboard_leave};
+  scrcpy_mapping_cancel();memset(map_held,0,sizeof(map_held));memset(map_mouse_latched,0,sizeof(map_mouse_latched));
+  map_fd=-1;unavailable=0;sequence_count=0;absolute_pointer_enabled=0;scale_has_viewporter=1;hwc_scale_120=120;
+  keymap_display=0;keymap_sync_proxy=0;keymap_event_queue=0; /* no host connection: nothing to repaint */
+  rich_s=(struct object){.app=1,.has_bounds=1,.app_id="org.test",.bw=464,.bh=824,.p=&rich_root,.hints=&rich_h,.next=&rich_pointer};
+  rich_s.viewport=&rich_s;objects=&rich_s;
+  rich_pointer=(struct object){.pointer_surface=&rich_root,.next=&rich_keyboard};
+  rich_keyboard=(struct object){.keyboard_focus=&rich_s,.listener=callbacks};
+  tasks[0]=(struct task){.id=5,.x=760,.y=154,.width=464,.height=824,.package="org.test"};task_count=1;
+  rich_h=(struct keymap_overlay){.passive=1,.task=5,.package="org.test",.model={.count=6}};
+  struct keymap_point *p=rich_h.model.points;
+  p[0]=(struct keymap_point){.nx=16384,.ny=49152};keymap_set_kind(&p[0],KEYMAP_DPAD);p[0].ramp_ms=0;
+  p[1]=(struct keymap_point){.key=57,.nx=50000,.ny=50000};keymap_set_kind(&p[1],KEYMAP_BASIC);p[1].end_mode=KEYMAP_END_HOLD;
+  p[2]=(struct keymap_point){.key=16,.nx=50000,.ny=10000};keymap_set_kind(&p[2],KEYMAP_BASIC);p[2].duration=250;
+  p[3]=(struct keymap_point){.key=18,.nx=40000,.ny=10000};keymap_set_kind(&p[3],KEYMAP_REPEAT);p[3].duration=100;
+  p[4]=(struct keymap_point){.nx=1000,.ny=1000};keymap_set_kind(&p[4],KEYMAP_MOUSE_TOUCH);
+  p[5]=(struct keymap_point){.nx=32768,.ny=32768,.source=KEYMAP_SOURCE_POINTER};keymap_set_kind(&p[5],KEYMAP_ZOOM);
+  p[4].source=p[5].source=KEYMAP_SOURCE_POINTER;
+  assert(keymap_valid(&rich_h.model,1));
+  if(!fake_ms)fake_ms=700000;
+  fake_ms+=5000;
+}
+static int rich_key(int key,int state){return scrcpy_mapping_key(&rich_s,&rich_h,key,state);}
+static void rich_point(int x,int y){rich_pointer.csd_x=x;rich_pointer.csd_y=y;absolute_pointer_update(&rich_pointer,x*256,y*256,1);}
+static int rich_count(int from,int action,int pointer) {
+  int n=0;
+  for(int i=from;i<sequence_count;++i)if(sequence[i][0]==2&&sequence[i][1]==action&&(pointer<0||sequence[i][9]==pointer))++n;
+  return n;
+}
+/* Joystick: opposite keys, diagonals and the ramp. One finger from the first
+ * key down to the last key up, wherever the keys take it in between. */
+static void joystick_cases(void) {
+  int lifts,cancels;
+  struct keymap_point *stick=&rich_h.model.points[0];
+  rich_setup();
+  int rx=8192*464/464,ry=8192*464/824; /* the radius is physical: the short edge */
+  /* Left, then right as well: the two cancel out and the finger returns to
+   * the centre without lifting; letting left go leaves right. */
+  assert(rich_key(30,1)&&map_count==1&&sequence_count==2);
+  assert(map_advanced[0].lx==16384-rx&&map_advanced[0].ly==49152);
+  fake_ms+=8;rich_key(32,1);assert(map_advanced[0].lx==16384&&map_advanced[0].ly==49152&&map_advanced[0].down);
+  fake_ms+=8;rich_key(30,0);assert(map_advanced[0].lx==16384+rx&&map_count==1);
+  /* Right released before left is pressed: that is a lift and a new touch. */
+  fake_ms+=8;rich_key(32,0);assert(!map_count&&last[1]==1);
+  fake_ms+=2;rich_key(30,1);assert(map_count==1&&map_advanced[0].lx==16384-rx);
+  /* Diagonal, then one key released: straight along the other axis. */
+  rich_key(17,1);assert(map_advanced[0].lx==16384-rx*46341/65536&&map_advanced[0].ly==49152-ry*46341/65536);
+  rich_key(30,0);assert(map_advanced[0].lx==16384&&map_advanced[0].ly==49152-ry&&map_count==1);
+  /* All four at once is the centre, still one finger. */
+  rich_key(30,1);rich_key(31,1);rich_key(32,1);
+  assert(map_advanced[0].lx==16384&&map_advanced[0].ly==49152&&map_advanced[0].down);
+  rich_key(30,0);rich_key(31,0);rich_key(32,0);assert(map_count==1&&map_advanced[0].ly==49152-ry);
+  rich_key(17,0);assert(!map_count);
+  assert(!stream_fingers(0,&lifts,&cancels)&&lifts==2&&!cancels&&rich_count(0,0,-1)==2);
+  /* Ramp: the finger glides to each new target in ramp_ms, starting from
+   * wherever it is, and a release in the middle lifts it there, once. */
+  rich_setup();stick->ramp_ms=80;assert(keymap_valid(&rich_h.model,1));
+  long start=fake_ms;
+  rich_key(30,1);assert(sequence_count==1&&last[1]==0&&map_advanced[0].lx==16384);
+  scrcpy_mapping_tick();
+  fake_ms=start+40;scrcpy_mapping_tick();assert(map_advanced[0].lx==16384-rx/2);
+  /* Right joins half way: back towards the centre from the half-way point. */
+  rich_key(32,1);assert(map_advanced[0].lx==16384-rx/2);
+  fake_ms=start+80;scrcpy_mapping_tick();assert(map_advanced[0].lx==16384-rx/4);
+  /* Left goes: on to the right edge, a full ramp from where the finger is. */
+  rich_key(30,0);int from_x=map_advanced[0].lx,previous=from_x;
+  for(int t=10;t<=80;t+=10) {
+    fake_ms=start+80+t;scrcpy_mapping_tick();
+    assert(map_advanced[0].lx>previous&&map_advanced[0].lx<=16384+rx);previous=map_advanced[0].lx;
+    assert(map_advanced[0].lx==from_x+(16384+rx-from_x)*t/80);
+  }
+  assert(previous==16384+rx);
+  int settled=sequence_count;
+  fake_ms+=500;scrcpy_mapping_tick();assert(sequence_count==settled); /* at rest: no packets */
+  /* Up as well, then everything released mid-ramp. */
+  rich_key(17,1);fake_ms+=30;scrcpy_mapping_tick();
+  assert(map_advanced[0].ly<49152&&map_advanced[0].ly>49152-ry*46341/65536);
+  int mid_x=map_advanced[0].lx,mid_y=map_advanced[0].ly;
+  rich_key(32,0);rich_key(17,0);
+  assert(!map_count&&last[1]==1&&stream_pixel(sequence_count-1,0)==760+(463*mid_x+32767)/65535&&
+    stream_pixel(sequence_count-1,1)==154+(823*mid_y+32767)/65535);
+  settled=sequence_count;
+  for(int i=0;i<10;++i){fake_ms+=20;scrcpy_mapping_tick();}
+  assert(sequence_count==settled&&!stream_fingers(0,&lifts,&cancels)&&lifts==1&&!cancels);
+  /* A joystick that goes down just before a poll is charged its own few
+   * milliseconds, and does not cost the other contacts their interval. */
+  rich_setup();stick->ramp_ms=80;rich_h.model.points[2].duration=50;
+  rich_key(57,1);scrcpy_mapping_tick();          /* slot 0: a held button */
+  fake_ms+=16;scrcpy_mapping_tick();
+  rich_key(16,1);long tapped=fake_ms;            /* slot 1: a 50 ms Tap */
+  rich_key(57,0);assert(map_count==1&&!map_points[0]);
+  fake_ms+=13;rich_key(17,1);                    /* the joystick takes slot 0 */
+  assert(map_advanced[0].point.kind==KEYMAP_DPAD);
+  fake_ms+=3;scrcpy_mapping_tick();
+  assert(map_advanced[0].ly==49152-ry*3/80);     /* 3 ms of ramp, not 16 */
+  fake_ms=tapped+49;scrcpy_mapping_tick();assert(map_count==2);
+  fake_ms=tapped+50;scrcpy_mapping_tick();assert(map_count==1&&map_advanced[0].point.kind==KEYMAP_DPAD);
+  rich_key(17,0);rich_key(16,0);assert(!map_count&&!stream_fingers(0,&lifts,&cancels)&&lifts==3);
+}
+/* Ten contacts is all Android has. An eleventh is refused whole: no packet,
+ * nothing queued for later, and the ten that are down are not touched. */
+static void eleventh_contact(void) {
+  int lifts,cancels;
+  rich_setup();
+  struct keymap_point *p=rich_h.model.points;
+  rich_h.model.count=15;
+  for(int i=0;i<9;++i) {
+    p[6+i]=(struct keymap_point){.key=33+i,.nx=3000+6000*i,.ny=30000};
+    keymap_set_kind(&p[6+i],KEYMAP_BASIC);p[6+i].end_mode=KEYMAP_END_HOLD;
+  }
+  assert(keymap_valid(&rich_h.model,1));
+  rich_point(900,400);
+  for(int i=0;i<9;++i)assert(rich_key(33+i,1));
+  assert(rich_key(17,1)&&map_count==10);
+  int stick=last[9],full=sequence_count;
+  scrcpy_mapping_tick();
+  /* Tap, held button, repeat, mouse click and wheel: all refused, silently. */
+  assert(rich_key(16,1)&&rich_key(57,1)&&rich_key(18,1));
+  assert(absolute_pointer_button(&rich_pointer,272,1));
+  assert(absolute_pointer_axis(&rich_pointer,0,-RICH_NOTCH));
+  for(int i=0;i<5;++i){fake_ms+=40;scrcpy_mapping_tick();absolute_pointer_axis(&rich_pointer,0,-RICH_NOTCH);}
+  assert(sequence_count==full&&map_count==10);
+  /* The joystick that is already down still answers its other keys. */
+  rich_key(32,1);assert(sequence_count==full+1&&last[1]==2&&last[9]==stick);
+  rich_key(32,0);assert(sequence_count==full+2&&last[1]==2&&last[9]==stick);
+  for(int i=0;i<10;++i)assert(map_advanced[i].owner&&map_advanced[i].down);
+  /* A slot frees. Nothing refused earlier appears by itself, even though the
+   * keys and the button are still held... */
+  rich_key(33,0);assert(map_count==9&&sequence_count==full+3&&last[1]==1);
+  for(int i=0;i<5;++i){fake_ms+=40;scrcpy_mapping_tick();}
+  assert(rich_key(16,1)&&rich_key(57,1)&&absolute_pointer_button(&rich_pointer,272,1));
+  assert(sequence_count==full+3&&map_count==9);
+  /* ...their release sends nothing, and the next press works. */
+  rich_key(16,0);rich_key(57,0);rich_key(18,0);absolute_pointer_button(&rich_pointer,272,0);
+  assert(sequence_count==full+3&&map_count==9);
+  assert(absolute_pointer_button(&rich_pointer,272,1)&&map_count==10&&last[1]==0);
+  int finger=last[9];
+  assert(rich_key(16,1)&&map_count==10&&sequence_count==full+4); /* full again */
+  rich_key(16,0);
+  assert(absolute_pointer_button(&rich_pointer,272,0)&&map_count==9&&last[1]==1&&last[9]==finger);
+  assert(rich_key(16,1)&&map_count==10&&last[1]==0);
+  rich_key(16,0);fake_ms+=250;scrcpy_mapping_tick();assert(map_count==9&&last[1]==1);
+  /* A pinch needs two free contacts: with one it is refused, with two it runs. */
+  full=sequence_count;
+  absolute_pointer_axis(&rich_pointer,0,-RICH_NOTCH);assert(sequence_count==full&&map_count==9);
+  rich_key(34,0);assert(map_count==8);
+  absolute_pointer_axis(&rich_pointer,0,-RICH_NOTCH);assert(map_count==10&&sequence_count==full+5);
+  fake_ms+=200;scrcpy_mapping_tick();assert(map_count==8);
+  for(int i=2;i<9;++i)rich_key(33+i,0);
+  rich_key(17,0);
+  assert(!map_count&&!stream_fingers(0,&lifts,&cancels)&&!cancels&&lifts==rich_count(0,0,-1));
+}
+/* Whatever ends mapping while contacts are held ends all of them with one
+ * ACTION_CANCEL (the control server lifts every finger on it): no lift before
+ * or after, nothing left down, and keys or buttons that are still physically
+ * held bring nothing back until they have been released and pressed again. */
+static void every_contact_ends_once(void) {
+  enum { TASK_MOVED, TASK_RESIZED, TASK_REPLACED, WINDOW_RESIZE, F3_OFF, EDITOR, FOCUS_LOST, POINTER_LEFT, CAUSES };
+  struct keymap_overlay editor={.task=5,.package="org.test"};
+  for(int cause=0;cause<CAUSES;++cause) {
+    int lifts,cancels;
+    rich_setup();rich_point(900,400);
+    assert(rich_key(17,1)&&rich_key(57,1)&&rich_key(16,1)&&rich_key(18,1));
+    assert(absolute_pointer_button(&rich_pointer,272,1));
+    assert(absolute_pointer_axis(&rich_pointer,0,-RICH_NOTCH)&&map_count==7);
+    fake_ms+=30;scrcpy_mapping_tick();rich_point(910,410);rich_key(32,1);
+    fake_ms+=30;scrcpy_mapping_tick();
+    assert(map_count==7&&stream_fingers(0,&lifts,&cancels)==7&&!lifts&&!cancels);
+    int held=sequence_count;
+    if(cause==TASK_MOVED)tasks[0].x+=40;
+    if(cause==TASK_RESIZED)tasks[0].height-=24;
+    if(cause==TASK_REPLACED)tasks[0].id=6;
+    if(cause==WINDOW_RESIZE)rich_s.resize.dragging=1;
+    if(cause==F3_OFF)rich_s.keymap_disabled=1;
+    if(cause==EDITOR)rich_s.overlay=&editor;
+    if(cause==FOCUS_LOST){keymap_kleave(&rich_keyboard,0,10,&rich_root);assert(map_count==7);keymap_finish_keyboard_leaves(0);}
+    if(cause==POINTER_LEFT){absolute_pointer_leave(&rich_pointer);assert(map_count==7);keymap_finish_pointer_leaves(0);}
+    fake_ms+=16;scrcpy_mapping_tick();
+    assert(!map_count&&sequence_count==held+1&&sequence[held][1]==3);
+    for(int i=0;i<10;++i)assert(!map_advanced[i].owner&&!map_points[i]);
+    /* While the cause lasts, and after it has passed: silence. */
+    for(int pass=0;pass<2;++pass) {
+      for(int i=0;i<12;++i){fake_ms+=50;scrcpy_mapping_tick();}
+      if(cause<F3_OFF||cause>EDITOR||pass) { /* F3 and the editor take the keys themselves */
+        rich_key(17,1);rich_key(57,1);rich_key(16,1);rich_key(18,1);rich_key(32,1);
+        absolute_pointer_button(&rich_pointer,272,1);
+      }
+      rich_point(905+pass,405);
+      assert(sequence_count==held+1&&!map_count);
+      tasks[0]=(struct task){.id=5,.x=760,.y=154,.width=464,.height=824,.package="org.test"};
+      rich_s.resize.dragging=0;rich_s.keymap_disabled=0;rich_s.overlay=0;
+      if(cause==FOCUS_LOST) {
+        /* Focus returns with the compositor's list of keys still held. */
+        const uint32_t still[]={17,57,16,18,32};
+        rich_keyboard.keyboard_focus=&rich_s;scrcpy_mapping_reconcile_keys(still,5);
+      }
+    }
+    /* The releases arrive at last: nothing to lift. */
+    rich_key(17,0);rich_key(57,0);rich_key(16,0);rich_key(18,0);rich_key(32,0);
+    absolute_pointer_button(&rich_pointer,272,0);
+    fake_ms+=300;scrcpy_mapping_tick();
+    assert(sequence_count==held+1&&!map_count);
+    assert(!stream_fingers(0,&lifts,&cancels)&&!lifts&&cancels==1);
+    /* Fresh presses play again. */
+    rich_point(900,400);
+    assert(rich_key(17,1)&&map_count==1&&last[1]==2);
+    assert(absolute_pointer_button(&rich_pointer,272,1)&&map_count==2&&last[1]==0);
+    rich_key(17,0);absolute_pointer_button(&rich_pointer,272,0);
+    assert(!map_count&&!stream_fingers(0,&lifts,&cancels)&&lifts==2&&cancels==1);
+  }
+}
+/* Hold-to-look camera: a flick turns exactly as far as the same distance
+ * moved slowly, along one axis or both. */
+static void flick_equals_slow(void) {
+  int lifts,cancels;
+  struct keymap_point *look=&rich_h.model.points[0];
+  int final_x[2],final_y[2],recentres[2],travel[2],travel_y[2];
+  for(int diagonal=0;diagonal<2;++diagonal)for(int fast=0;fast<2;++fast) {
+    rich_setup();rich_h.model.count=1;
+    *look=(struct keymap_point){.key=42,.nx=40000,.ny=30000};keymap_set_kind(look,KEYMAP_LOOK);
+    assert(keymap_valid(&rich_h.model,1)&&look->look_width==8192);
+    rich_point(800,300);assert(rich_key(42,1)&&map_count==1&&last[1]==0);
+    rich_point(800,300);
+    for(int step=fast?200:1;step<=200;++step) {
+      fake_ms+=fast?0:2;
+      absolute_pointer_update(&rich_pointer,(800+step)*256,(300+(diagonal?step*3/2:0))*256,1);
+    }
+    final_x[fast]=map_advanced[0].lx;final_y[fast]=map_advanced[0].ly;
+    assert(stream_fingers(0,&lifts,&cancels)==1&&!cancels);recentres[fast]=lifts;
+    /* Distance dragged while down, in task pixels along x. */
+    travel[fast]=travel_y[fast]=0;
+    for(int i=1;i<sequence_count;++i)if(sequence[i][1]==2) {
+      travel[fast]+=stream_pixel(i,0)-stream_pixel(i-1,0);travel_y[fast]+=stream_pixel(i,1)-stream_pixel(i-1,1);
+    }
+    /* Each lift is at the region's edge, and the next packet lands on the centre. */
+    for(int i=0;i<sequence_count;++i)if(sequence[i][1]==1) {
+      assert(sequence[i+1][1]==0&&stream_pixel(i+1,0)==stream_pixel(0,0)&&stream_pixel(i+1,1)==stream_pixel(0,1));
+      assert(stream_pixel(i,0)==stream_pixel(i-1,0)&&stream_pixel(i,1)==stream_pixel(i-1,1));
+    }
+    rich_key(42,0);assert(!map_count&&!stream_fingers(0,&lifts,&cancels));
+    if(!fast)continue;
+    assert(recentres[0]==recentres[1]&&recentres[1]==3);
+    /* Stepped and straight paths meet a region's edge a pixel apart on the
+     * other axis, so compare what the game adds up: the distance dragged. */
+    int dx=final_x[1]-final_x[0],dy=travel_y[1]-travel_y[0];
+    assert(dx==0&&dy>=-recentres[0]-1&&dy<=recentres[0]+1);
+    assert(travel_y[1]>=(diagonal?300*823/824-5:0)&&travel_y[1]<=(diagonal?300:0));
+    if(!diagonal)assert(final_y[1]==final_y[0]&&final_x[1]==40000+keymap_normalize(240,464)-keymap_normalize(40,464)-3*8192);
+    assert(travel[1]>=travel[0]-recentres[0]-1&&travel[1]<=travel[0]+recentres[0]+1);
+    assert(travel[1]>=200*463/464-5&&travel[1]<=200);
+  }
+}
 int main(void) {
   struct object s;struct keymap_overlay h;
   setup(&s,&h,KEYMAP_DPAD);
@@ -181,15 +439,20 @@ int main(void) {
   scrcpy_mapping_key(&s,&h,17,1);before=packets;
   assert(absolute_pointer_update(&pointer,860*256,354*256,1)&&packets==before);
   assert(absolute_pointer_update(&pointer,861*256,354*256,1)&&last[1]==2);
+  /* 39 px is five and a half regions of 1000: drag to the edge, lift, land on
+   * the centre, five times over, then the rest of the motion as one last move. */
   before=sequence_count;absolute_pointer_update(&pointer,900*256,354*256,1);
-  assert(sequence_count==before+3&&sequence[before][1]==2&&sequence[before+1][1]==1&&sequence[before+2][1]==0);
+  assert(sequence_count==before+16&&sequence[before+15][1]==2);
+  for(int i=0;i<15;++i)assert(sequence[before+i][1]==(i%3==0?2:i%3==1?1:0));
+  assert(map_advanced[0].lx==32768+keymap_normalize(140,464)-keymap_normalize(100,464)-5000);
   assert(scrcpy_mapping_escape()&&!map_count);
-  /* Large motion stays bounded and still drags forward before recentering. */
+  /* Motion beyond eight regions in one event is dropped: the work stays
+   * bounded, the finger ends down on the centre and never reverses. */
   setup(&s,&h,KEYMAP_LOOK);h.model.points[0].sensitivity_x=1000;
   scrcpy_mapping_key(&s,&h,17,1);before=sequence_count;
   assert(map_look_delta(0,(int64_t)2147483647*65535/(256*464),0));
-  assert(sequence_count==before+3&&sequence[before][1]==2&&sequence[before+1][1]==1&&sequence[before+2][1]==0);
-  assert(map_advanced[0].lx==32768);
+  assert(sequence_count==before+3*MAP_LOOK_RECENTRES&&map_advanced[0].lx==32768&&map_advanced[0].down);
+  for(int i=0;i<3*MAP_LOOK_RECENTRES;++i)assert(sequence[before+i][1]==(i%3==0?2:i%3==1?1:0));
   /* Captured deltas use the same inverse viewport and HWC scale as hold
    * look. Half-size presentation at 2x HWC scale turns one host pixel into four. */
   setup(&s,&h,KEYMAP_LOOK);s.p=&root;s.viewport=&s;s.hints=&h;
@@ -334,5 +597,7 @@ int main(void) {
   absolute_pointer_button(&pointer,273,1);assert(map_count==1&&sequence[0][1]==0);
   assert(map_advanced[0].lx>32768&&map_advanced[0].ly>=32668&&map_advanced[0].ly<=32868);
   absolute_pointer_button(&pointer,273,0);assert(!map_count&&last[1]==1);
+  joystick_cases();eleventh_contact();every_contact_ends_once();flick_equals_slow();
+  fake_ms=0;
   return 0;
 }

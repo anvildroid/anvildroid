@@ -54,22 +54,28 @@ int main(void) {
   /* Wheel down starts a new pinch from the wide distance and closes it. */
   assert(wheel(NOTCH)==1&&sequence_count==14&&action(10)==0&&action(11)==0&&map_count==2);
   int wide=px(11)-px(10);assert(wide>=220&&wide<=224&&gap()<wide); /* 24% each side */
-  /* Fingers never meet: at the closest distance they lift, and the next step
-   * starts over from the wide distance. */
-  int steps=0,closest=gap();
-  while(map_count&&steps<40){wheel(NOTCH);++steps;if(map_count)closest=gap();}
-  assert(!map_count&&steps>2&&steps<40&&closest>=36);
-  assert(action(sequence_count-1)==1&&action(sequence_count-2)==1);
-  assert(px(sequence_count-3)-px(sequence_count-4)>=36); /* last move stopped at 4% each side */
-  int before=sequence_count;
-  assert(wheel(NOTCH)==1&&action(before)==0&&px(before+1)-px(before)==wide&&map_count==2);
+  /* Fingers never meet: at the closest distance they stop and stay down. More
+   * steps the same way send nothing, and nothing lifts while the wheel turns. */
+  int before=sequence_count,closest=0;
+  for(int i=0;i<40;++i){assert(wheel(NOTCH)==1&&map_count==2);closest=gap();}
+  assert(closest>=36&&closest<=40); /* 4% of the short edge each side */
+  for(int i=before;i<sequence_count;++i)assert(action(i)==2);
+  before=sequence_count;
+  for(int i=0;i<5;++i){wheel(NOTCH);scrcpy_mapping_tick();}
+  assert(sequence_count==before&&map_count==2);
+  /* A step the other way opens the same pinch from that distance. */
+  assert(wheel(-NOTCH)==1&&sequence_count==before+2&&action(before)==2&&action(before+1)==2);
+  assert(gap()>closest&&map_count==2&&map_advanced[0].ramp==(int)(MAP_ZOOM_CLOSEST*256LL*(10000+1505)/10000));
+  rest();assert(!map_count&&sequence_count==before+4&&action(before+2)==1&&action(before+3)==1);
+  /* Zooming in stops before the fingers leave the task, and holds there too. */
+  before=sequence_count;
+  for(int i=0;i<40;++i)assert(wheel(-NOTCH)==1&&map_count==2);
+  for(int i=before;i<sequence_count;++i)assert(inside(i)&&action(i)!=1);
+  int widest=gap();
+  assert(widest>=TASK_W*8/10&&widest<=TASK_W*9/10+2); /* 45% each side at most */
+  before=sequence_count;wheel(-NOTCH);assert(sequence_count==before);
+  assert(wheel(NOTCH)==1&&sequence_count==before+2&&gap()<widest&&gap()*100>=widest*85);
   rest();assert(!map_count);
-  /* Zooming in stops before the fingers leave the task, then lifts. */
-  before=sequence_count;steps=0;
-  while((!steps||map_count)&&steps<40){wheel(-NOTCH);++steps;}
-  assert(!map_count&&steps>4&&steps<40);
-  for(int i=before;i<sequence_count;++i)assert(inside(i));
-  assert(px(sequence_count-3)-px(sequence_count-4)<=TASK_W*9/10+2); /* 45% each side at most */
   /* Pointer on the task edge: the pinch centre moves inward. */
   fresh();point_at(TASK_X+2,TASK_Y+1);
   assert(wheel(NOTCH)==1&&sequence_count==4&&map_count==2);
@@ -90,9 +96,12 @@ int main(void) {
   fresh();point_at(992,566);wheel(-NOTCH);int normal=map_advanced[0].ramp;rest();
   zoom->sensitivity_x=200;wheel(-NOTCH);assert(map_advanced[0].ramp>normal);rest();
   zoom->sensitivity_x=100;before=sequence_count;
-  wheel(-1);assert(sequence_count==before+2&&map_count==2); /* landed, too small to move */
-  for(int i=1;i<10;++i)wheel(-256);
-  assert(map_advanced[0].ramp>normal-normal/50&&map_advanced[0].ramp<=normal);rest();
+  /* Too small to move a finger: nothing lands, so a lone smooth-scroll event
+   * is never a two-finger tap. The travel is kept while the wheel turns. */
+  assert(wheel(-1)==1&&sequence_count==before&&!map_count);
+  scrcpy_mapping_tick();assert(sequence_count==before);
+  for(int i=0;i<10;++i)wheel(-256);
+  assert(map_count==2&&map_advanced[0].ramp>normal-normal/50&&map_advanced[0].ramp<=normal+normal/50);rest();
   /* The horizontal wheel and a zero step never start a pinch. */
   before=sequence_count;assert(absolute_pointer_axis(&pointer,1,NOTCH)==0&&sequence_count==before);
   assert(wheel(0)==1&&sequence_count==before&&!map_count);
@@ -189,5 +198,86 @@ int main(void) {
   unavailable=2;assert(wheel(-NOTCH)==1&&!map_count&&map_fd<0);
   for(int i=0;i<10;++i)assert(!map_advanced[i].owner&&!map_points[i]);
   unavailable=0;
+  /* Ten notches in, then ten out, is one pinch that ends where it began. */
+  int lifts,cancels;
+  fresh();point_at(992,566);fake_ms=300000;
+  for(int i=0;i<10;++i){fake_ms+=20;assert(wheel(-NOTCH)==1&&map_count==2);scrcpy_mapping_tick();}
+  int in_gap=gap();assert(map_advanced[0].ramp>MAP_ZOOM_NARROW*256*4&&map_advanced[0].ramp<map_advanced[0].ramp_y);
+  for(int i=0;i<10;++i){fake_ms+=20;assert(wheel(NOTCH)==1&&map_count==2);scrcpy_mapping_tick();}
+  assert(sequence_count==2+40&&in_gap>3*(px(1)-px(0)));
+  for(int i=2;i<sequence_count;++i)assert(action(i)==2&&inside(i));
+  assert(px(sequence_count-2)>=px(0)-1&&px(sequence_count-2)<=px(0)+1);
+  assert(px(sequence_count-1)>=px(1)-1&&px(sequence_count-1)<=px(1)+1);
+  int drift=map_advanced[0].ramp-MAP_ZOOM_NARROW*256;
+  assert(drift>-MAP_ZOOM_NARROW&&drift<MAP_ZOOM_NARROW); /* within 0.4% after twenty steps */
+  /* Smooth scrolling adds up to the same: a hundred small steps each way. */
+  for(int i=0;i<100;++i){fake_ms+=4;wheel(-256);}
+  assert(map_advanced[0].ramp>MAP_ZOOM_NARROW*256*4);
+  for(int i=0;i<100;++i){fake_ms+=4;wheel(256);}
+  drift=map_advanced[0].ramp-MAP_ZOOM_NARROW*256;
+  assert(map_count==2&&drift>-4*MAP_ZOOM_NARROW&&drift<4*MAP_ZOOM_NARROW);
+  /* The fingers lift 200 ms after the last step, not before, and only once. */
+  before=sequence_count;
+  fake_ms+=MAP_ZOOM_IDLE_MS-1;scrcpy_mapping_tick();assert(sequence_count==before&&map_count==2);
+  fake_ms+=1;scrcpy_mapping_tick();
+  assert(sequence_count==before+2&&action(before)==1&&action(before+1)==1&&!map_count);
+  fake_ms+=1000;scrcpy_mapping_tick();assert(sequence_count==before+2);
+  assert(!stream_fingers(0,&lifts,&cancels)&&lifts==2&&!cancels);
+  /* Held at a limit the fingers still wait for the wheel to rest: steps that
+   * can no longer move them keep the pinch alive rather than restart it. */
+  fresh();point_at(992,566);fake_ms+=1000;
+  for(int i=0;i<60;++i){fake_ms+=50;wheel(NOTCH);scrcpy_mapping_tick();assert(map_count==2);}
+  assert(stream_fingers(0,&lifts,&cancels)==2&&!lifts&&map_advanced[0].ramp==MAP_ZOOM_CLOSEST*256);
+  before=sequence_count;fake_ms+=MAP_ZOOM_IDLE_MS;scrcpy_mapping_tick();
+  assert(sequence_count==before+2&&!map_count&&!stream_fingers(0,&lifts,&cancels)&&lifts==2);
+  /* Every corner, both directions, portrait and landscape tasks: no finger
+   * ever leaves the task, and the two stay level either side of the centre. */
+  for(int shape=0;shape<2;++shape)for(int corner=0;corner<4;++corner)for(int out=0;out<2;++out) {
+    fresh();fake_ms+=1000;
+    int tx=TASK_X,ty=TASK_Y,tw=TASK_W,th=TASK_H;
+    if(shape){tx=0;ty=0;tw=1984;th=1164;tasks[0].x=tx;tasks[0].y=ty;tasks[0].width=tw;tasks[0].height=th;s.bw=tw;s.bh=th;}
+    point_at(corner&1?tx+tw-1:tx,corner&2?ty+th-1:ty);
+    for(int i=0;i<40;++i){fake_ms+=10;assert(wheel(out?NOTCH:-NOTCH)==1&&map_count==2);}
+    assert(sequence_count>=6);
+    for(int i=0;i<sequence_count;++i) {
+      assert(action(i)!=1&&px(i)>tx&&px(i)<tx+tw-1&&py(i)>ty&&py(i)<ty+th-1&&py(i)==py(0));
+      if(i&1)assert(px(i)>px(i-1)&&finger(i)!=finger(i-1));
+    }
+    int reach=gap();
+    assert(out?reach*100<=(tw<th?tw:th)*9:reach*100>=(tw<th?tw:th)*47); /* 4% or at least 24% each side */
+    rest();assert(!map_count&&!stream_fingers(0,&lifts,&cancels)&&lifts==2&&!cancels);
+  }
+  /* A pinch beside a held joystick, a held button and a Tap: none of them is
+   * moved, lifted or delayed, and the Tap does not disturb the pinch. */
+  fresh();fake_ms+=1000;h.model.count=4;
+  h.model.points[1]=(struct keymap_point){.nx=16384,.ny=49152};keymap_set_kind(&h.model.points[1],KEYMAP_DPAD);
+  h.model.points[1].ramp_ms=0;
+  h.model.points[2]=(struct keymap_point){.key=57,.nx=50000,.ny=50000,.kind=KEYMAP_BASIC,.end_mode=KEYMAP_END_HOLD,.duration=50};
+  h.model.points[3]=(struct keymap_point){.key=16,.nx=50000,.ny=10000,.kind=KEYMAP_BASIC,.end_mode=KEYMAP_END_RELEASE,.duration=50};
+  assert(keymap_valid(&h.model,1));
+  point_at(992,566);
+  scrcpy_mapping_key(&s,&h,17,1);int stick=last[9];
+  scrcpy_mapping_key(&s,&h,57,1);int button=last[9];assert(map_count==2&&button!=stick);
+  scrcpy_mapping_tick();before=sequence_count;
+  fake_ms+=20;wheel(-NOTCH);assert(map_count==4);
+  int left=finger(sequence_count-2),right=finger(sequence_count-1);
+  assert(left!=stick&&left!=button&&right!=stick&&right!=button&&left!=right);
+  fake_ms+=20;wheel(-NOTCH);scrcpy_mapping_tick();
+  fake_ms+=5;scrcpy_mapping_key(&s,&h,16,1);int tap=last[9];long tapped=fake_ms;
+  assert(map_count==5&&action(sequence_count-1)==0&&tap!=left&&tap!=right);
+  fake_ms+=5;scrcpy_mapping_key(&s,&h,16,0);
+  for(int i=0;i<4;++i){fake_ms+=10;wheel(i&1?NOTCH:-NOTCH);scrcpy_mapping_tick();}
+  assert(map_count==5);fake_ms+=5;scrcpy_mapping_tick();assert(map_count==4);
+  assert(action(sequence_count-1)==1&&finger(sequence_count-1)==tap&&fake_ms-tapped==50);
+  fake_ms+=MAP_ZOOM_IDLE_MS;scrcpy_mapping_tick();assert(map_count==2);
+  for(int i=before;i<sequence_count;++i) {
+    assert(finger(i)!=stick&&finger(i)!=button);
+    if(finger(i)==left||finger(i)==right)assert(action(i)==(i<before+2?0:i>=sequence_count-2?1:2));
+  }
+  assert(stream_fingers(0,&lifts,&cancels)==2&&lifts==3&&!cancels);
+  assert(map_advanced[stick].down&&map_advanced[button].down);
+  scrcpy_mapping_key(&s,&h,17,0);scrcpy_mapping_key(&s,&h,57,0);
+  assert(!map_count&&!stream_fingers(0,&lifts,&cancels)&&lifts==5);
+  fake_ms=0;
   return 0;
 }

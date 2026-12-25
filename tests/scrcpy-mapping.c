@@ -159,8 +159,154 @@ static void held_mouse_with_taps(int full) {
   taps_last(from,tap,50,4);taps_last(from,second,50,1);
   test_fake_touch="";fake_ms=0;objects=0;task_count=1;
 }
+/* Replays the recorded touch packets as Android sees them: a finger goes down
+ * only while it is up, and moves or lifts only while it is down. The patched
+ * scrcpy server ends every finger on one ACTION_CANCEL. Returns how many
+ * fingers are still down. */
+static __attribute__((unused)) int stream_fingers(int from,int *lifts,int *cancels) {
+  int down[10]={0},held=0;
+  assert(sequence_count<4096);
+  if(lifts)*lifts=0;
+  if(cancels)*cancels=0;
+  for(int i=from;i<sequence_count;++i) {
+    if(sequence[i][0]!=2||sequence[i][2])continue; /* wheel, or the real mouse id */
+    int action=sequence[i][1],id=sequence[i][9];
+    if(action==3){memset(down,0,sizeof(down));if(cancels)++*cancels;continue;}
+    assert(id<10&&(action==0||action==1||action==2));
+    if(action==0){assert(!down[id]);down[id]=1;}
+    else assert(down[id]);
+    if(action==1){down[id]=0;if(lifts)++*lifts;}
+  }
+  for(int i=0;i<10;++i)held+=down[i];
+  return held;
+}
+static __attribute__((unused)) int stream_pixel(int i,int axis) {
+  const unsigned char *p=sequence[i]+10+axis*4;
+  return p[0]<<24|p[1]<<16|p[2]<<8|p[3];
+}
+/* Taps that share a spot or a trigger, Taps on a mouse button, and what a
+ * plain left click does beside a keys-only profile. */
+static void taps_and_plain_clicks(int full) {
+  scrcpy_mapping_cancel();memset(map_held,0,sizeof(map_held));
+  memset(map_mouse_latched,0,sizeof(map_mouse_latched));map_fd=-1;unavailable=0;
+  memset(&map_fake_touch_hints,0,sizeof(map_fake_touch_hints));
+  static const struct interface surface_i={.name="wl_surface"};
+  struct proxy root={&surface_i};
+  struct object s={.app=1,.has_bounds=1,.app_id="org.test",.p=&root};
+  struct object keyboard={.keyboard_focus=&s};
+  struct object pointer={.pointer_surface=&root};
+  s.viewport=&s;scale_has_viewporter=1;absolute_pointer_enabled=0;
+  s.next=&keyboard;keyboard.next=&pointer;objects=&s;
+  tasks[0]=(struct task){.id=5,.x=760,.y=154,.width=464,.height=824,.package="org.test"};task_count=1;
+  int32_t ax=860*256,ay=354*256;
+  if(full) {
+    s.app=0;s.full_ui=1;s.app_id="Waydroid";s.viewport=0;
+    s.full_canvas_w=1984;s.full_canvas_h=1164;s.full_w=992;s.full_h=582;
+    tasks[1]=(struct task){.id=1,.package="com.android.launcher3",.width=1984,.height=1164};task_count=2;
+    ax=430*256;ay=177*256;
+  }
+  ax=full_ui_input(&root,ax,0);ay=full_ui_input(&root,ay,1);
+  struct keymap_overlay h={.passive=1,.task=5,.package="org.test",.model={.count=3,.points={
+    {.key=2,.nx=10000,.ny=60000,.kind=KEYMAP_BASIC,.end_mode=KEYMAP_END_RELEASE,.duration=50},
+    {.key=3,.nx=10000,.ny=60000,.kind=KEYMAP_REPEAT,.duration=100,.repeats=3},
+    {.key=273,.source=KEYMAP_SOURCE_MOUSE,.nx=40000,.ny=20000,.kind=KEYMAP_BASIC,
+     .end_mode=KEYMAP_END_RELEASE,.duration=80}}}};
+  s.hints=&h;test_fake_touch="";
+  int from=sequence_count,lifts,cancels;fake_ms=200000;
+  /* Repeat tap held on a spot, with Taps on the very same spot: two fingers,
+   * and the repeat keeps its own rhythm to the millisecond. */
+  long start=fake_ms;
+  assert(scrcpy_mapping_key(&s,&h,3,1)&&map_count==1);
+  int repeat=last[9],spot_x=stream_pixel(sequence_count-1,0),spot_y=stream_pixel(sequence_count-1,1);
+  scrcpy_mapping_tick();
+  for(int t=10;t<=350;t+=10) {
+    fake_ms=start+t;scrcpy_mapping_tick();
+    if(t==30||t==180||t==200||t==220)assert(scrcpy_mapping_key(&s,&h,2,1)&&last[1]==0&&last[9]!=repeat&&
+      stream_pixel(sequence_count-1,0)==spot_x&&stream_pixel(sequence_count-1,1)==spot_y);
+    /* 20 ms presses; at 200 and 220 the key goes down again inside its own Tap. */
+    if(t==50||t==190||t==210||t==230){int before=packets;scrcpy_mapping_key(&s,&h,2,0);assert(packets==before);}
+    if(t==210)assert(map_count==3); /* two Taps of key 2 and the repeat's slot */
+  }
+  int beats=0;
+  for(int i=from;i<sequence_count;++i)if(sequence[i][9]==repeat) {
+    assert(sequence[i][1]==(beats&1)&&sequence_time[i]==start+beats*100);++beats;
+  }
+  assert(beats==4&&map_count==1); /* down 0, up 100, down 200, up 300: its slot stays */
+  int taps=0;long down_at[10]={0};
+  for(int i=from;i<sequence_count;++i)if(sequence[i][9]!=repeat) {
+    if(sequence[i][1]==0)down_at[sequence[i][9]]=sequence_time[i];
+    if(sequence[i][1]==1){assert(sequence_time[i]-down_at[sequence[i][9]]==50);++taps;}
+  }
+  assert(taps==4);
+  assert(scrcpy_mapping_key(&s,&h,3,0)&&!map_count);
+  assert(!stream_fingers(from,&lifts,&cancels)&&lifts==6&&!cancels);
+  /* A Tap on a mouse button lasts its duration like one on a key: letting the
+   * button go early does not cut it, and a second click is a finger of its own. */
+  from=sequence_count;start=fake_ms+=10;
+  absolute_pointer_update(&pointer,ax,ay,1);assert(sequence_count==from);
+  assert(absolute_pointer_button(&pointer,273,1)&&map_count==1&&last[1]==0);
+  int click=last[9];
+  fake_ms=start+5;assert(absolute_pointer_button(&pointer,273,0)&&map_count==1&&sequence_count==from+1);
+  fake_ms=start+40;scrcpy_mapping_tick();assert(map_count==1);
+  fake_ms=start+60;assert(absolute_pointer_button(&pointer,273,1)&&map_count==2&&last[1]==0&&last[9]!=click);
+  int again=last[9];
+  fake_ms=start+79;scrcpy_mapping_tick();assert(map_count==2);
+  fake_ms=start+80;scrcpy_mapping_tick();assert(map_count==1&&last[1]==1&&last[9]==click);
+  /* Held past its duration it lifts on time; the late release sends nothing. */
+  fake_ms=start+140;scrcpy_mapping_tick();assert(!map_count&&last[1]==1&&last[9]==again);
+  int quiet=packets;
+  fake_ms=start+200;assert(absolute_pointer_button(&pointer,273,0)&&packets==quiet&&!map_mouse_latched[1]);
+  taps_last(from,click,80,1);taps_last(from,again,80,1);
+  assert(!stream_fingers(from,&lifts,&cancels)&&lifts==2&&!cancels);
+  /* A cancelled mouse Tap stays gone: no lift later, and no new touch until
+   * the button has been released. */
+  fake_ms+=10;absolute_pointer_button(&pointer,273,1);assert(map_count==1);
+  scrcpy_mapping_cancel();quiet=packets;
+  fake_ms+=100;scrcpy_mapping_tick();absolute_pointer_button(&pointer,273,1);
+  assert(absolute_pointer_button(&pointer,273,0)&&packets==quiet&&!map_count);
+  /* Keys-only profile, app not listed under "Mouse as touch": a plain left
+   * click is not the mapper's. It stays Android's real mouse beside the
+   * injected Tap, in an app window and in the Full Android window alike. */
+  h.model.count=2;from=sequence_count;
+  fake_ms+=10;assert(scrcpy_mapping_key(&s,&h,2,1)&&map_count==1);
+  quiet=packets;
+  assert(!map_pointer_profile(&pointer));
+  assert(!absolute_pointer_update(&pointer,ax,ay,1)&&!absolute_pointer_button(&pointer,272,1));
+  assert(!absolute_pointer_button(&pointer,272,0)&&!absolute_pointer_axis(&pointer,0,2560));
+  assert(packets==quiet&&map_count==1&&!map_mouse_latched[0]);
+  /* With the Android 16 absolute pointer, an app window sends that click as
+   * the scrcpy mouse pointer into the stream the Tap finger is in. Hover and
+   * the wheel are already held back while a finger is down; the button is not. */
+  absolute_pointer_enabled=1;
+  if(full) {
+    assert(!absolute_pointer_update(&pointer,ax,ay,1)&&!absolute_pointer_button(&pointer,272,1));
+    assert(!absolute_pointer_button(&pointer,272,0)&&packets==quiet);
+  } else {
+    assert(absolute_pointer_update(&pointer,ax,ay,1)&&packets==quiet);
+    assert(absolute_pointer_axis(&pointer,0,2560)&&packets==quiet);
+    assert(absolute_pointer_button(&pointer,272,1)&&packets==quiet+1&&last[1]==0&&last[2]==255&&last[9]==255);
+    assert(absolute_pointer_button(&pointer,272,0)&&packets==quiet+2&&last[1]==1&&last[2]==255);
+  }
+  absolute_pointer_enabled=0;assert(map_count==1&&!map_mouse_latched[0]);
+  scrcpy_mapping_key(&s,&h,2,0);fake_ms+=50;scrcpy_mapping_tick();assert(!map_count);
+  /* Listed under "Mouse as touch", the same click is a second finger. */
+  test_fake_touch="org.test";
+  fake_ms+=10;assert(scrcpy_mapping_key(&s,&h,2,1)&&map_count==1);
+  int tap=last[9];
+  assert(absolute_pointer_update(&pointer,ax,ay,1));
+  assert(absolute_pointer_button(&pointer,272,1)&&map_count==2&&last[1]==0&&!last[2]&&last[9]!=tap);
+  int finger=last[9];
+  assert(stream_pixel(sequence_count-1,0)==860&&stream_pixel(sequence_count-1,1)==354);
+  scrcpy_mapping_key(&s,&h,2,0);fake_ms+=50;scrcpy_mapping_tick();
+  assert(map_count==1&&last[1]==1&&last[9]==tap); /* the Tap ends; the click stays down */
+  assert(absolute_pointer_button(&pointer,272,0)&&!map_count&&last[1]==1&&last[9]==finger);
+  for(int i=from;i<sequence_count;++i)assert(sequence[i][1]!=3);
+  test_fake_touch="";fake_ms=0;objects=0;task_count=1;
+  memset(&map_fake_touch_hints,0,sizeof(map_fake_touch_hints));
+}
 int main(void) {
   held_mouse_with_taps(0);held_mouse_with_taps(1);
+  taps_and_plain_clicks(0);taps_and_plain_clicks(1);
   packets=0;memset(last,0,sizeof(last));
   struct object s={.app=1,.has_bounds=1,.app_id="org.test"};objects=&s;
   tasks[0]=(struct task){.id=5,.x=760,.y=154,.width=464,.height=824,.package="org.test"};task_count=1;

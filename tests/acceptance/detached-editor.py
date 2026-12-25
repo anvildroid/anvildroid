@@ -337,7 +337,10 @@ def exercise(c):
     panel_click('detached-close-header',(282,16));wait_panel('detached-close-docked',False)
     marker('detached-close-docked',True,owner_marker)
     bytes_unchanged('detached-close-dock',saved)
-    canvas_click('detached-close-cancel',geometry,frame,c['editor_targets'](*geometry[2:])['cancel'])
+    # The docked draft may still be waiting for its key, where Esc would only
+    # end that capture. Cancel asks from any state; Enter answers Discard.
+    c['editor_discard']('detached-close-cancel',
+        canvas_click('detached-close-cancel',geometry,frame,c['editor_targets'](*geometry[2:])['cancel']))
     bytes_unchanged('detached-close-cancel',saved)
     marker('detached-close-cancel',False)
     # Destroy the actual Android task with a live panel. A fresh editor must

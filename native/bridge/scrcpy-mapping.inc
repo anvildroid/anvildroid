@@ -400,22 +400,29 @@ static void map_zoom_idle(void);
 static void scrcpy_mapping_tick(void) {
   map_auto_capture_poll();
   map_zoom_idle();
-  long now=map_monotonic_ms();
+  long now=map_monotonic_ms(),own[10],delta=-1;
+  /* Advance all controls once, by the longest time any of them has waited.
+   * Each is then charged only its own time since it began or was last served:
+   * a Tap made while another contact is held must not end at the very next
+   * poll, and a contact that began a moment ago in a lower slot must not
+   * shorten the interval of the ones before it. */
   for(int i=0;i<10;++i)if(map_advanced[i].owner) {
     if(!map_advanced[i].started)map_advanced[i].started=now;
-    long delta=now-map_advanced[i].started;
-    if(delta<0){scrcpy_mapping_cancel();return;}
-    if(delta>10000)delta=10000;
-    /* Advance all controls by the shared poll interval, once. A contact that
-     * began during the interval is charged only for its own time: a Tap made
-     * while another contact is held must not end at the very next poll. */
-    for(int j=0;j<10;++j)if(map_advanced[j].owner) {
-      long own=map_advanced[j].started?now-map_advanced[j].started:delta;
-      map_tick_early[j]=own>=0&&own<delta?(int)(delta-own):0;
-      map_advanced[j].started=now;
-    }
-    map_advanced_advance((int)delta);return;
+    own[i]=now-map_advanced[i].started;
+    if(own[i]<0){scrcpy_mapping_cancel();return;}
+    if(own[i]>10000)own[i]=10000;
+    if(own[i]>delta)delta=own[i];
   }
+  if(delta<0)return;
+  for(int i=0;i<10;++i)if(map_advanced[i].owner){map_tick_early[i]=(int)(delta-own[i]);map_advanced[i].started=now;}
+  map_advanced_advance((int)delta);
+}
+/* A Tap lasts its authored duration even when its key or mouse button comes
+ * up sooner. The poll then lifts it; a new press is a new contact. */
+static int map_tap_outlasts(struct map_advanced *a) {
+  if(a->point.kind!=KEYMAP_BASIC||a->point.end_mode!=1||!a->down||!a->started||
+     a->elapsed+(map_monotonic_ms()-a->started)>=a->point.duration)return 0;
+  a->phase=1;return 1;
 }
 static int map_advanced_key(struct object *s,struct keymap_overlay *h,int index,int key,int state) {
   struct keymap_point p=h->model.points[index];
@@ -430,7 +437,8 @@ static int map_advanced_key(struct object *s,struct keymap_overlay *h,int index,
     if(slot<0){for(int i=0;i<10;++i)if(!map_points[i]){slot=i;break;}}
     if(slot<0)return 1;
     struct map_advanced *a=&map_advanced[slot];
-    if(!a->owner){*a=(struct map_advanced){.owner=s,.point=p,.task=h->task,.walking=p.walk_key?map_held[p.walk_key]:0};map_points[slot]=p.key?p.key:769;++map_count;
+    if(!a->owner){*a=(struct map_advanced){.owner=s,.point=p,.task=h->task,.walking=p.walk_key?map_held[p.walk_key]:0,
+        .started=map_monotonic_ms()};map_points[slot]=p.key?p.key:769;++map_count;
       if(!map_advanced_emit(slot,0,p.nx,p.ny))return 1;}
     int bit=0;for(int d=0;d<4;++d)if(key==keymap_dpad_key(&p,d))bit=1<<d;
     if(key==p.walk_key)a->walking=state;
@@ -459,12 +467,7 @@ static int map_advanced_key(struct object *s,struct keymap_overlay *h,int index,
   }
   if(!state) {
     if(slot<0)return 1;
-    struct map_advanced *a=&map_advanced[slot];
-    /* A Tap lasts its authored duration even when the key comes up sooner.
-     * The poll then lifts it; a new press of the key is a new contact. */
-    if(a->point.kind==KEYMAP_BASIC&&a->point.end_mode==1&&a->down&&a->started&&
-       a->elapsed+(map_monotonic_ms()-a->started)<a->point.duration)a->phase=1;
-    else map_advanced_end(slot);
+    if(!map_tap_outlasts(&map_advanced[slot]))map_advanced_end(slot);
     return 1;
   }
   if(slot>=0&&p.kind==KEYMAP_SKILL&&p.skill_mode==KEYMAP_SKILL_TOGGLE){map_advanced_end(slot);return 1;}
@@ -656,6 +659,7 @@ static int map_pointer_profile(struct object *o) {
   for(int i=0;i<10;++i)if(map_advanced[i].owner==s&&s&&map_advanced[i].point.kind==KEYMAP_LOOK&&!map_advanced[i].suspended)return 1;
   return 0;
 }
+enum { MAP_LOOK_RECENTRES=8 };
 static int map_look_delta(int i,int64_t dx,int64_t dy) {
   struct map_advanced *a=&map_advanced[i];struct keymap_point *p=&a->point;
   if(!a->down)return 1;
@@ -668,10 +672,15 @@ static int map_look_delta(int i,int64_t dx,int64_t dy) {
   if(width>65535-p->nx)width=65535-p->nx;
   if(height>p->ny)height=p->ny;
   if(height>65535-p->ny)height=65535-p->ny;
-  int64_t x=a->lx+dx,y=a->ly+dy;
-  if(x<p->nx-width||x>p->nx+width||y<p->ny-height||y>p->ny+height){
-    /* Bound one event to one region traversal, preserving the forward drag
-     * before lifting. The next event continues from center, never reverses. */
+  /* The finger drags from the centre to the edge of its region, lifts there,
+   * lands on the centre again and carries on with what is left of the same
+   * motion: a fast flick turns as far as the same distance moved slowly, and
+   * never reverses. One event crosses at most MAP_LOOK_RECENTRES regions; only
+   * motion beyond that is dropped, so the work per event stays bounded. */
+  for(int pass=0;;++pass) {
+    int64_t x=a->lx+dx,y=a->ly+dy;
+    if(x>=p->nx-width&&x<=p->nx+width&&y>=p->ny-height&&y<=p->ny+height)
+      return map_advanced_emit(i,2,(int)x,(int)y);
     if(x<p->nx-width||x>p->nx+width){
       x=x<p->nx-width?p->nx-width:p->nx+width;
       y=a->ly+dy*(x-a->lx)/dx;
@@ -680,11 +689,12 @@ static int map_look_delta(int i,int64_t dx,int64_t dy) {
       y=y<p->ny-height?p->ny-height:p->ny+height;
       x=a->lx+dx*(y-a->ly)/dy;
     }
+    dx-=x-a->lx;dy-=y-a->ly;
     if((x!=a->lx||y!=a->ly)&&!map_advanced_emit(i,2,(int)x,(int)y))return 0;
     if(!map_advanced_emit(i,1,a->lx,a->ly))return 0;
-    return map_advanced_emit(i,0,p->nx,p->ny);
+    if(!map_advanced_emit(i,0,p->nx,p->ny))return 0;
+    if(pass+1>=MAP_LOOK_RECENTRES)return 1;
   }
-  return map_advanced_emit(i,2,x,y);
 }
 /* Relative events are host surface deltas. Apply the linear portions of the
  * same inverse viewport chain as absolute motion; translations cancel. Carry
@@ -762,7 +772,8 @@ static int map_advanced_release(uint32_t button) {
     map_mouse_latched[bi]=0;map_held[button]=0;
     for(int i=0;i<10;++i)if(map_advanced[i].owner&&map_advanced[i].point.key==(int)button&&map_advanced[i].point.source==KEYMAP_SOURCE_MOUSE&&
         !(map_advanced[i].point.kind==KEYMAP_LOOK&&map_advanced[i].point.activation)&&
-        !(map_advanced[i].point.kind==KEYMAP_SKILL&&map_advanced[i].point.skill_mode==KEYMAP_SKILL_TOGGLE))map_advanced_end(i);
+        !(map_advanced[i].point.kind==KEYMAP_SKILL&&map_advanced[i].point.skill_mode==KEYMAP_SKILL_TOGGLE)&&
+        !map_tap_outlasts(&map_advanced[i]))map_advanced_end(i);
     /* Free touch uses pointer source key zero. */
     if(button==272)for(int i=0;i<10;++i)if(map_advanced[i].owner&&map_advanced[i].point.kind==KEYMAP_MOUSE_TOUCH)map_advanced_end(i);
     return 1;
@@ -828,7 +839,7 @@ static int map_advanced_button(struct object *o,uint32_t button,uint32_t state) 
     for(int j=0;j<10;++j)if(!map_points[j]) {
       struct keymap_point p=map_advanced[i].point;
       p.kind=KEYMAP_SKILL;p.key=768; /* fire stays stationary at authored endpoint */
-      map_advanced[j]=(struct map_advanced){.owner=s,.task=map_advanced[i].task,.point=p};
+      map_advanced[j]=(struct map_advanced){.owner=s,.task=map_advanced[i].task,.point=p,.started=map_monotonic_ms()};
       map_points[j]=768;++map_count;map_fire_slot=j;
       map_advanced_emit(j,0,p.ex,p.ey);break;
     }
@@ -881,8 +892,15 @@ static int scrcpy_mapping_key(struct object *s, struct keymap_overlay *h, int ke
 /* Zoom: the mouse wheel becomes a two-finger pinch. A wheel step puts two
  * fingers down either side of the centre and moves them apart (wheel up) or
  * together (wheel down); steps that follow within MAP_ZOOM_IDLE_MS continue
- * the same pinch. The fingers lift when the wheel rests, or when they would
- * meet or leave the task, and the next step starts a new pinch.
+ * the same pinch. Each notch multiplies the distance by the same factor, so
+ * equal steps in and out return to where they started. Where the fingers would
+ * meet or leave the task they stop and stay down: more steps the same way hold
+ * them there, a step the other way moves them back from that distance. They
+ * lift only when the wheel rests, after standing still for MAP_ZOOM_IDLE_MS;
+ * a lift straight after the last move, with a new touch at once, is what a
+ * game reads as a fling, a tap or an opposite pinch. For the same reason no
+ * finger lands until the wheel has turned far enough to move it: two fingers
+ * that touch and lift in place are a two-finger tap.
  *
  * Both fingers are ordinary contact slots, so every cancel path (focus loss,
  * editor, F3, resize, task change) lifts them like any other control. Their
@@ -959,7 +977,6 @@ static int map_zoom_begin(struct object *s,int task,const struct keymap_point *p
       .ramp=half*256,.ramp_y=(int)widest*256,.dx=edge,.dy=tw,.started=map_monotonic_ms()};
     map_points[slot]=finger.key;++map_count;
   }
-  map_zoom_rest=0;
   return map_advanced_emit(first,0,cx-offset,cy)&&map_advanced_emit(second,0,cx+offset,cy);
 }
 static int map_zoom_axis(struct object *o,uint32_t axis,int32_t value) {
@@ -968,27 +985,32 @@ static int map_zoom_axis(struct object *o,uint32_t axis,int32_t value) {
   if(!value)return 1;
   int first,second,active=map_zoom_slots(&first,&second);
   if((first>=0||second>=0)&&(!active||map_advanced[first].owner!=s)){map_zoom_lift();active=0;}
-  if(!active) {
-    int spot=p->invert_y==KEYMAP_ZOOM_AT_SPOT||map_cursor_pointer!=o;
-    if(!map_zoom_begin(s,task,p,spot?p->nx:map_cursor_x,spot?p->ny:map_cursor_y,value<0)||
-       !map_zoom_slots(&first,&second))return 1;
-  }
-  map_zoom_last=map_monotonic_ms();
-  struct map_advanced *z=&map_advanced[first];
+  long now=map_monotonic_ms();
+  /* Travel too small to move a finger is kept only while the wheel turns. */
+  if(!active&&(now<map_zoom_last||now-map_zoom_last>=MAP_ZOOM_IDLE_MS))map_zoom_rest=0;
+  map_zoom_last=now;
   /* One wheel notch (ten axis units) at 100% changes the distance by 15%. */
   map_zoom_rest+=(int64_t)value*(p->sensitivity_x?p->sensitivity_x:100);
   int64_t change=map_zoom_rest/170;map_zoom_rest-=change*170;
   if(!change)return 1;
+  if(!active) {
+    int spot=p->invert_y==KEYMAP_ZOOM_AT_SPOT||map_cursor_pointer!=o;
+    if(!map_zoom_begin(s,task,p,spot?p->nx:map_cursor_x,spot?p->ny:map_cursor_y,change<0)||
+       !map_zoom_slots(&first,&second)){map_zoom_rest=0;return 1;}
+  }
+  struct map_advanced *z=&map_advanced[first];
   if(change>5000)change=5000;
   if(change< -5000)change=-5000;
   int64_t half=change<0?(int64_t)z->ramp*(10000-change)/10000:(int64_t)z->ramp*10000/(10000+change);
   int limit=0;
   if(half>=z->ramp_y){half=z->ramp_y;limit=1;}
   if(half<=MAP_ZOOM_CLOSEST*256){half=MAP_ZOOM_CLOSEST*256;limit=1;}
+  /* At a limit the fingers rest where they are; the idle poll lifts them. */
+  if(limit)map_zoom_rest=0;
+  if(half==z->ramp)return 1;
   z->ramp=(int)half;
   int offset=(int)(half*z->dx/z->dy/256);
-  if(!map_advanced_emit(first,2,z->target_x-offset,z->target_y)||
-     !map_advanced_emit(second,2,z->target_x+offset,z->target_y))return 1;
-  if(limit)map_zoom_lift();
+  if(!map_advanced_emit(first,2,z->target_x-offset,z->target_y))return 1;
+  map_advanced_emit(second,2,z->target_x+offset,z->target_y);
   return 1;
 }

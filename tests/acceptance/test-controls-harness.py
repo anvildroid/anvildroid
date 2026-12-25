@@ -341,9 +341,18 @@ class Safety(unittest.TestCase):
             return f'AnvilTouchProbe: 1 ACTION_{action} id=0({x},90.0) tool=FINGER(1) activeAfter=1'
         probe.assert_look_rebase([row('MOVE',80),row('UP',80),row('DOWN',50)],50,90)
         probe.assert_look_rebase([row('UP',80),row('DOWN',50)],50,90)
+        # The rest of the motion continues from the centre, region after region.
+        self.assertEqual(probe.assert_look_rebase([row('MOVE',80),row('UP',80),row('DOWN',50),row('MOVE',70)],50,90),1)
+        self.assertEqual(probe.assert_look_rebase([row('MOVE',80),row('UP',80),row('DOWN',50),row('MOVE',80),
+                                                   row('UP',80),row('DOWN',50),row('MOVE',55)],50,90),2)
         for rows in ([row('MOVE',80),row('MOVE',50),row('UP',50),row('DOWN',50)],
                      [row('UP',80),row('MOVE',50),row('DOWN',50)],
-                     [row('UP',80),row('DOWN',60)]):
+                     [row('UP',80),row('DOWN',60)],
+                     [row('MOVE',80),row('UP',80),row('DOWN',50),row('MOVE',40)],
+                     [row('MOVE',80),row('UP',80),row('DOWN',50),row('UP',50)],
+                     [row('MOVE',80),row('UP',80),row('DOWN',50),row('DOWN',50)],
+                     [row('MOVE',60),row('MOVE',80)],
+                     [row('UP',80),row('DOWN',50)]*9):
             with self.subTest(rows=rows),self.assertRaises(RuntimeError):probe.assert_look_rebase(rows,50,90)
 
     def test_v4_profile_preserves_contract_and_scope(self):
