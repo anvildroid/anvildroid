@@ -116,6 +116,11 @@ static int keymap_capture_active(struct object *owner) {
   }
   return keymap_capture.active;
 }
+/* True only while the compositor has granted the lock: the moment the
+ * "Mouse locked - press <key> to release" hint has something to say. */
+static int keymap_capture_locked(struct object *owner) {
+  return owner&&keymap_capture.owner==owner&&keymap_capture.locked&&keymap_capture.active;
+}
 static int __attribute__((unused)) keymap_capture_status(struct object *owner) {
   if(!keymap_capture_supported(owner))return 0;
   if(keymap_capture.owner==owner&&keymap_capture.locked)return keymap_capture.active?3:2;

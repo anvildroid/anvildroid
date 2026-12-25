@@ -33,6 +33,15 @@ static void keymap_ui_button(uint32_t *p, int w, int h, struct keymap_rect r,
                      r.y+(r.h-(size==11?8:11))/2,label,
                      enabled?0xffedf6ff:0xff8191a4,scale);
 }
+/* Chrome of the redesign uses one text size, so a row of buttons reads as one. */
+static void keymap_small_button(uint32_t *p, int w, int h, struct keymap_rect r,
+                                const char *label, int active, int enabled) {
+  if (r.w <= 0 || r.h <= 0)
+    return;
+  keymap_box(p, w, h, r, 5, active ? 0xff167cbb : 0xff293748);
+  keymap_text_scaled_clipped(p,w,h,r.x+r.w-3,r.x+(r.w-keymap_text_width(label,1))/2,
+                     r.y+(r.h-8)/2-1,label,enabled?0xffedf6ff:0xff8191a4,1);
+}
 static void keymap_control_ring(uint32_t *p,int w,int h,int cx,int cy,int r,uint32_t color) {
   int x=r,y=0,error=1-r;
   while(x>=y){
@@ -41,6 +50,31 @@ static void keymap_control_ring(uint32_t *p,int w,int h,int cx,int cy,int r,uint
     ++y;if(error<0)error+=2*y+1;else{--x;error+=2*(y-x)+1;}
   }
 }
+static void keymap_dot(uint32_t *p,int w,int h,int x,int y,uint32_t color) {
+  if(x>=0&&x<w&&y>=0&&y<h)p[(size_t)y*w+x]=color;
+}
+static void keymap_line(uint32_t *p,int w,int h,int x0,int y0,int x1,int y1,int thick,uint32_t color) {
+  int dx=x1-x0,dy=y1-y0,ax=dx<0?-dx:dx,ay=dy<0?-dy:dy,steps=ax>ay?ax:ay;
+  for(int k=0;k<=steps;++k) {
+    int x=steps?x0+dx*k/steps:x0,y=steps?y0+dy*k/steps:y0;
+    for(int a=0;a<thick;++a)for(int b=0;b<thick;++b)keymap_dot(p,w,h,x+a,y+b,color);
+  }
+}
+static void keymap_disc(uint32_t *p,int w,int h,int cx,int cy,int r,uint32_t color) {
+  for(int y=-r;y<=r;++y)for(int x=-r;x<=r;++x)if(x*x+y*y<=r*r)keymap_dot(p,w,h,cx+x,cy+y,color);
+}
+static void keymap_frame(uint32_t *p,int w,int h,struct keymap_rect r,int thick,uint32_t color) {
+  keymap_box(p,w,h,(struct keymap_rect){r.x,r.y,r.w,thick},0,color);
+  keymap_box(p,w,h,(struct keymap_rect){r.x,r.y+r.h-thick,r.w,thick},0,color);
+  keymap_box(p,w,h,(struct keymap_rect){r.x,r.y,thick,r.h},0,color);
+  keymap_box(p,w,h,(struct keymap_rect){r.x+r.w-thick,r.y,thick,r.h},0,color);
+}
+static void keymap_text_centre(uint32_t *p,int w,int h,int clip,int cx,int y,const char *text,uint32_t color,int scale) {
+  keymap_text_scaled_clipped(p,w,h,clip,cx-keymap_text_width(text,scale)/2,y,text,color,scale);
+}
+/* The redesigned chrome (top bar, palette strip, settings popup, right-click
+ * palette) needs this much room; smaller windows keep the classic side panel. */
+static int keymap_modern(int w,int h) { return w>=420&&h>=300; }
 static int keymap_effective_hold(const struct keymap_point *q) {
   return q->end_mode==KEYMAP_END_HOLD||(q->end_mode==KEYMAP_END_LEGACY&&q->kind==KEYMAP_BASIC);
 }
@@ -100,6 +134,28 @@ static void keymap_notice_paint(uint32_t *p,int w,int h,const char *text) {
   keymap_box(p,w,h,r,6,0xf0172331);
   keymap_text_scaled_clipped(p,w,h,r.x+r.w-6,r.x+10,r.y+8,text,0xffeaf6ff,1);
 }
+/* While Mouse camera holds the pointer, say which key gives it back. The key
+ * comes from the profile, so a rebound camera names its own key. */
+static int keymap_lock_text(const struct keymap_overlay *f,char *b,int n) {
+  for(int i=0;i<f->model.count;++i) {
+    const struct keymap_point *q=&f->model.points[i];char k[20];
+    if(q->kind!=KEYMAP_LOOK||!q->key)continue;
+    const char *key=keymap_binding_name(q->source,q->key,k,sizeof(k));
+    if(q->activation==KEYMAP_CAMERA_HOLD)snprintf(b,n,"Mouse locked - let go of %s to release",key);
+    else snprintf(b,n,"Mouse locked - press %s to release",key);
+    return 1;
+  }
+  return 0;
+}
+/* Hook for a hint-opacity setting: this pill and keymap_hints_paint's marker
+ * colours are the only passive pixels; scale their alpha (premultiplied). */
+static void keymap_lock_paint(uint32_t *p,int w,int h,int y,const char *text) {
+  int tw=keymap_text_width(text,1)+20;if(tw>w-8)tw=w-8;
+  if(tw<24||h<y+26)return;
+  struct keymap_rect r={(w-tw)/2,y,tw,22};
+  keymap_box(p,w,h,r,6,0xc0101820);
+  keymap_text_scaled_clipped(p,w,h,r.x+r.w-6,r.x+10,r.y+7,text,0xffeaf6ff,1);
+}
 static void keymap_hints_paint(uint32_t *p,int w,int h,
                                 const struct keymap_overlay *f) {
   for(size_t i=0;i<(size_t)w*h;++i)p[i]=0;
@@ -121,7 +177,10 @@ static void keymap_hints_paint(uint32_t *p,int w,int h,
     keymap_text_scaled(p,w,h,cx-keymap_text_width(label,scale)/2,cy-7,
                        label,active?0xfff2fbff:off?0x70707070:0x90909090,scale);
   }
-  if(f->notice_ticks>0&&f->notice[0])keymap_notice_paint(p,w,h,f->notice);
+  int noticed=f->notice_ticks>0&&f->notice[0];
+  if(noticed)keymap_notice_paint(p,w,h,f->notice);
+  char lock[72];
+  if(f->lock_hint&&keymap_lock_text(f,lock,sizeof(lock)))keymap_lock_paint(p,w,h,f->testing?48:noticed?36:8,lock);
 }
 struct keymap_layout {
   int compact, rows;
@@ -183,11 +242,16 @@ static struct keymap_confirm keymap_confirm_layout(int w,int h) {
 enum { KP_BIND=1,KP_END,KP_DURATION,KP_REPEATS,KP_RADIUS,KP_RAMP,KP_WIDTH,KP_HEIGHT,
   KP_SENSX,KP_SENSY,KP_INVERT,KP_CAPTURE,KP_UP,KP_LEFT,KP_DOWN,KP_RIGHT,
   KP_DIRECTIONS,KP_WALK_KEY,KP_WALK_RADIUS,KP_SUSPEND,KP_DRAG,KP_SKILL_MODE,KP_CANCEL_KEY,
-  KP_CANCEL_X,KP_CANCEL_Y,KP_SKILL_RADIUS,KP_ZOOM_TRIGGER,KP_ZOOM_CENTRE };
+  KP_CANCEL_X,KP_CANCEL_Y,KP_SKILL_RADIUS,KP_ZOOM_TRIGGER,KP_ZOOM_CENTRE,
+  KP_MORE,KP_CLONE /* popup-only rows: expand the list, copy the control */ };
 /* Palette tools: model kinds 0..10 plus shortcuts made of those same kinds. */
 enum { KT_FPS=KEYMAP_ZOOM+1,KT_SHOOT,KT_WASD_TAP,KT_HOLD,KT_MORE,KT_BACK,KT_COUNT };
 static const int keymap_palette_main[]={KEYMAP_BASIC,KEYMAP_DPAD,KEYMAP_LOOK,KT_SHOOT,KEYMAP_SKILL,KT_FPS,KT_WASD_TAP,KT_MORE};
 static const int keymap_palette_rest[]={KT_BACK,KT_HOLD,KEYMAP_SWIPE,KEYMAP_REPEAT,KEYMAP_MACRO,KEYMAP_AIM,KEYMAP_MOUSE_TOUCH,KEYMAP_WALK,KEYMAP_ZOOM};
+/* The redesigned palette is one list in the order people reach for them. */
+static const int keymap_palette_all[]={KEYMAP_BASIC,KEYMAP_REPEAT,KEYMAP_DPAD,KEYMAP_LOOK,KT_SHOOT,KEYMAP_SKILL,KEYMAP_SWIPE,KEYMAP_ZOOM,KEYMAP_MACRO,
+  KT_HOLD,KEYMAP_AIM,KEYMAP_MOUSE_TOUCH,KEYMAP_WALK,KT_FPS,KT_WASD_TAP};
+#define KEYMAP_PALETTE_ALL ((int)(sizeof(keymap_palette_all)/sizeof(keymap_palette_all[0])))
 static int keymap_palette_count(const struct keymap_overlay *f) {
   return f->palette_more?(int)(sizeof(keymap_palette_rest)/sizeof(keymap_palette_rest[0])):
     (int)(sizeof(keymap_palette_main)/sizeof(keymap_palette_main[0]));
@@ -200,6 +264,10 @@ static const char *keymap_tool_label(int tool) {
   static const char *names[]={"Tap","Joystick (WASD)","Swipe","Repeat tap","Skill","Macro","Aim point","Mouse touch","Mouse camera","Right-click move","Zoom",
     "Starter: shooter","Shoot (left mouse)","Starter: WASD + tap","Hold","More controls...","< Back"};
   return tool>=0&&tool<KT_COUNT?names[tool]:"Unknown";
+}
+/* Names short enough for a palette cell; the same words as everywhere else. */
+static const char *keymap_tool_short(int tool) {
+  return tool==KEYMAP_DPAD?"Joystick":tool==KT_SHOOT?"Shoot":keymap_tool_label(tool);
 }
 static const char *keymap_tool_description(int tool) {
   static const char *help[]={"A key taps one spot on the screen","W A S D move the on-screen stick","A key drags from start to end point","Taps again and again while held",
@@ -268,10 +336,105 @@ static int keymap_same_controls(const struct keymap_model *a,const struct keymap
 static int keymap_editor_dirty(const struct keymap_overlay *f) {
   return f->baseline_valid?!keymap_same_controls(&f->baseline,&f->model):f->model.dirty;
 }
+/* ---- Redesigned chrome: top bar, palette strip, right-click palette ---- */
+/* Why Save is greyed out, in a few words, and the control to blame (index+1). */
+static int keymap_save_problem(const struct keymap_model *m,char *b,int n) {
+  int unbound=0,first=0;char k[20];
+  b[0]=0;
+  for(int i=0;i<m->count;++i)if(!m->points[i].key&&m->points[i].source!=KEYMAP_SOURCE_POINTER){if(!unbound)first=i+1;++unbound;}
+  if(unbound==1){snprintf(b,n,"1 control has no key");return first;}
+  if(unbound){snprintf(b,n,"%d controls have no key",unbound);return first;}
+  for(int i=0;i<m->count;++i) {
+    const struct keymap_point *q=&m->points[i];
+    int keys[8],count=keymap_key_reservations(q,keys);
+    for(int a=0;a<count;++a)if(keymap_key_owner(m,KEYMAP_SOURCE_KEY,keys[a],i)>=0) {
+      snprintf(b,n,"%s is used twice",keymap_label(keys[a],k,sizeof(k)));return i+1;
+    }
+    if(q->source==KEYMAP_SOURCE_MOUSE&&keymap_key_owner(m,KEYMAP_SOURCE_MOUSE,q->key,i)>=0) {
+      snprintf(b,n,"%s is used twice",keymap_binding_name(q->source,q->key,k,sizeof(k)));return i+1;
+    }
+  }
+  for(int i=0;i<m->count;++i) {
+    static struct keymap_model one;one.count=1;one.points[0]=m->points[i];
+    if(keymap_valid(&one,1))continue;
+    snprintf(b,n,"%s has a bad value",keymap_control_name(&m->points[i]));return i+1;
+  }
+  if(!keymap_valid(m,1)){snprintf(b,n,"Two controls clash");return 1;}
+  return 0;
+}
+struct keymap_bar { struct keymap_rect bar,title,reason,undo,redo,test,help,cancel,save; };
+static struct keymap_bar keymap_bar_layout(const struct keymap_overlay *f,int w) {
+  struct keymap_bar b={0};char reason[64];
+  const char *names[]={"Save*","Cancel","Help","Try","Redo","Undo"};
+  struct keymap_rect *slots[]={&b.save,&b.cancel,&b.help,&b.test,&b.redo,&b.undo};
+  b.bar=(struct keymap_rect){0,0,w,28};
+  int x=w-6;
+  for(int i=0;i<6;++i){int bw=keymap_text_width(names[i],1)+16;x-=bw;*slots[i]=(struct keymap_rect){x,3,bw,22};x-=4;}
+  int left=8,right=x-4;
+  if(keymap_save_problem(&f->model,reason,sizeof(reason))) {
+    int rw=keymap_text_width(reason,1)+16;if(rw>right-left)rw=right-left;
+    b.reason=(struct keymap_rect){right-rw,3,rw,22};right=b.reason.x-8;
+  }
+  if(right-left>=70)b.title=(struct keymap_rect){left,3,right-left,22};
+  return b;
+}
+/* Docked palette: an "Add" tab until asked for, then a narrow strip of cells. */
+struct keymap_strip { int open,cols,rows,total,scroll; struct keymap_rect box,tab,up,down,detach; };
+static struct keymap_strip keymap_strip_layout(const struct keymap_overlay *f,int w,int h) {
+  struct keymap_strip s={0};
+  s.open=f->strip_open;s.cols=w>=700?2:1;
+  if(!s.open){s.tab=(struct keymap_rect){w-58,34,52,26};return s;}
+  int sw=s.cols*76+8,room=h-36-28-30;
+  s.total=(KEYMAP_PALETTE_ALL+s.cols-1)/s.cols;s.rows=room/48;
+  if(s.rows<s.total){room-=26;s.rows=room/48;}
+  if(s.rows<1)s.rows=1;
+  if(s.rows>s.total)s.rows=s.total;
+  int overflow=s.rows<s.total,bh=28+s.rows*48+(overflow?26:0)+30;
+  s.scroll=f->palette_scroll<0?0:f->palette_scroll>s.total-s.rows?s.total-s.rows:f->palette_scroll;
+  s.box=(struct keymap_rect){w-sw-4,32,sw,bh};
+  s.tab=(struct keymap_rect){s.box.x+sw-28,s.box.y+3,24,22};
+  int y=s.box.y+28+s.rows*48,half=(sw-12)/2;
+  if(overflow){s.up=(struct keymap_rect){s.box.x+4,y,half,22};s.down=(struct keymap_rect){s.box.x+8+half,y,half,22};y+=26;}
+  s.detach=(struct keymap_rect){s.box.x+4,y,sw-8,24};
+  return s;
+}
+static struct keymap_rect keymap_strip_cell(const struct keymap_strip *s,int index) {
+  int row=index/s->cols-s->scroll,col=index%s->cols;
+  if(!s->open||index<0||index>=KEYMAP_PALETTE_ALL||row<0||row>=s->rows)return (struct keymap_rect){0};
+  return (struct keymap_rect){s->box.x+4+col*76,s->box.y+28+row*48,74,46};
+}
+/* Right-click palette: the same cells as a floating grid beside the click. It
+ * flips to the other side of the pointer near an edge and never leaves the window. */
+struct keymap_menu { struct keymap_rect box; };
+static struct keymap_menu keymap_menu_layout(int w,int h,int ax,int ay) {
+  struct keymap_menu g;int bw=3*76+8,bh=5*48+8;
+  int x=ax+10,y=ay+10;
+  if(x+bw>w-4)x=ax-10-bw;
+  if(x<4)x=4;
+  if(x+bw>w-4)x=w-4-bw;
+  if(y+bh>h-4)y=ay-10-bh;
+  if(y<32)y=32;
+  if(y+bh>h-4)y=h-4-bh;
+  g.box=(struct keymap_rect){x,y,bw,bh};
+  return g;
+}
+static struct keymap_rect keymap_menu_cell(const struct keymap_menu *g,int index) {
+  if(index<0||index>=KEYMAP_PALETTE_ALL)return (struct keymap_rect){0};
+  return (struct keymap_rect){g->box.x+4+index%3*76,g->box.y+4+index/3*48,74,46};
+}
+struct keymap_help { struct keymap_rect box,playback,visibility; };
+static struct keymap_help keymap_help_layout(int w,int h) {
+  struct keymap_help s;int bw=w-16>400?400:w-16,bh=h-8>284?284:h-8,each=(bw-24)/2;
+  s.box=(struct keymap_rect){(w-bw)/2,(h-bh)/2,bw,bh};
+  s.playback=(struct keymap_rect){s.box.x+8,s.box.y+bh-34,each,26};
+  s.visibility=(struct keymap_rect){s.box.x+16+each,s.box.y+bh-34,each,26};
+  return s;
+}
 /* Presets land where the docked panel does not cover them. */
 static int keymap_editor_right_x(const struct keymap_overlay *f) {
   int w=f->piece.width,x=w*4/5;
-  if(!f->detached&&!f->panel_hidden){int limit=keymap_layout(w,f->piece.height,0).panel.x-40;if(x>limit)x=limit;}
+  if(!f->detached&&keymap_modern(w,f->piece.height)){int limit=keymap_strip_layout(f,w,f->piece.height).box.x-40;if(f->strip_open&&x>limit)x=limit;}
+  else if(!f->detached&&!f->panel_hidden){int limit=keymap_layout(w,f->piece.height,0).panel.x-40;if(x>limit)x=limit;}
   return x<40?40:x;
 }
 static void keymap_editor_fps(struct keymap_overlay *f,int x,int y) {
@@ -351,7 +514,7 @@ static int keymap_editor_place(struct keymap_overlay *f,int x,int y) {
   }
   if(kind==KEYMAP_DPAD){
     if(!keymap_editor_free_directions(m,m->selected)){*m=old;m->placing=0;m->error=1;keymap_status(f,1,"No free direction keys left for a Joystick");return 0;}
-    keymap_status(f,0,q->up_key?"Joystick added with spare keys; change them in the panel.":"Joystick added on W A S D. Drag R to resize it.");
+    keymap_status(f,0,q->up_key?"Joystick added with spare keys; change them in its settings.":"Joystick added on W A S D. Drag a square handle to resize it.");
   }
   if(kind==KEYMAP_ZOOM)keymap_status(f,0,"Zoom added. Scroll the mouse wheel over the game to zoom.");
   if(tool==KT_HOLD||tool==KT_SHOOT||(f->placement_hold&&(kind==KEYMAP_BASIC||kind==KEYMAP_SWIPE)))keymap_editor_set_end(q,1);
@@ -369,23 +532,56 @@ static int keymap_radius_pixels(const struct keymap_point *q,int w,int h) {
   int radius=dx>dy?dx:dy;if(radius<1024)radius=1024;if(radius>16384)radius=16384;
   return (int)((int64_t)radius*(w-1)/65535);
 }
-/* 100 delete badge, 200 body, 300 end point, 400 size, 500 camera corner,
- * 600 key label, 700 skill cancel point; each plus the control index. */
-static int keymap_point_hit(const struct keymap_model *m, int w, int h, int x,
-                            int y) {
+/* Affordances of the selected control: a delete box at its top right and a
+ * settings (gear) box at its lower right. Both move to the other side or
+ * inward when the control sits against a window edge or under the top bar. */
+static struct keymap_rect keymap_affordance(int w,int h,int cx,int cy,int gear) {
+  int x=cx+43<=w?cx+19:cx-43,top=cy-41,low=cy+17;
+  if(x<0)x=0;
+  if(top<30){top=h>=80?30:0;if(low<top+26)low=top+26;}
+  if(low>h-26){low=h-26;if(top>low-26)top=low-26;}
+  if(top<0)top=0;
+  return (struct keymap_rect){x,gear?low:top,24,24};
+}
+/* Square resize handles: four on a radius ring, four on a camera area. */
+static int keymap_handles(const struct keymap_point *q,int w,int h,int xs[4],int ys[4]) {
+  int cx=(int)((int64_t)q->nx*(w-1)/65535),cy=(int)((int64_t)q->ny*(h-1)/65535);
+  if(q->kind==KEYMAP_DPAD||q->kind==KEYMAP_WALK||(q->kind==KEYMAP_SKILL&&q->radius)) {
+    int r=keymap_radius_pixels(q,w,h);
+    xs[0]=cx+r;ys[0]=cy;xs[1]=cx-r;ys[1]=cy;xs[2]=cx;ys[2]=cy-r;xs[3]=cx;ys[3]=cy+r;
+    return 400;
+  }
+  if(q->kind==KEYMAP_LOOK) {
+    int left=(int)((int64_t)(q->nx-q->look_width)*(w-1)/65535),right=(int)((int64_t)(q->nx+q->look_width)*(w-1)/65535);
+    int top=(int)((int64_t)(q->ny-q->look_height)*(h-1)/65535),bottom=(int)((int64_t)(q->ny+q->look_height)*(h-1)/65535);
+    xs[0]=right;ys[0]=bottom;xs[1]=left;ys[1]=bottom;xs[2]=right;ys[2]=top;xs[3]=left;ys[3]=top;
+    return 500;
+  }
+  return 0;
+}
+/* 100 delete box, 200 body, 300 end point, 400 radius handle, 500 camera
+ * corner, 600 key label, 700 skill cancel point, 800 settings gear; each plus
+ * the control index. Delete, gear and resize handles belong to the selected
+ * control only, and win over whatever lies beneath them. */
+static int keymap_point_hit_ex(const struct keymap_model *m,int w,int h,int x,int y,int gear) {
+  if(m->selected>=0&&m->selected<m->count) {
+    const struct keymap_point *q=&m->points[m->selected];
+    int cx=(int)(((int64_t)q->nx*(w-1)+32767)/65535),cy=(int)(((int64_t)q->ny*(h-1)+32767)/65535);
+    if(keymap_contains(keymap_affordance(w,h,cx,cy,0),x,y))return 100+m->selected;
+    if(gear&&keymap_contains(keymap_affordance(w,h,cx,cy,1),x,y))return 800+m->selected;
+    int xs[4],ys[4],code=keymap_handles(q,w,h,xs,ys);
+    for(int k=0;code&&k<4;++k)if(keymap_contains((struct keymap_rect){xs[k]-12,ys[k]-12,24,24},x,y))return code+m->selected;
+  }
   for (int i = m->count - 1; i >= 0; --i) {
     const struct keymap_point *q=&m->points[i];
-    int hx=-100,hy=-100,code=0;
-    if(q->kind==KEYMAP_SWIPE||q->kind==KEYMAP_SKILL||q->kind==KEYMAP_AIM||q->kind==KEYMAP_MACRO){hx=(int)((int64_t)q->ex*(w-1)/65535);hy=(int)((int64_t)q->ey*(h-1)/65535);code=300;}
-    if(q->kind==KEYMAP_DPAD){hx=(int)((int64_t)q->nx*(w-1)/65535)+keymap_radius_pixels(q,w,h);hy=(int)((int64_t)q->ny*(h-1)/65535);code=400;}
-    if(q->kind==KEYMAP_LOOK){hx=(int)((int64_t)(q->nx+q->look_width)*(w-1)/65535);hy=(int)((int64_t)(q->ny+q->look_height)*(h-1)/65535);code=500;}
-    if(code&&keymap_contains((struct keymap_rect){hx-12,hy-12,24,24},x,y))return code+i;
+    if(q->kind==KEYMAP_SWIPE||q->kind==KEYMAP_SKILL||q->kind==KEYMAP_AIM||q->kind==KEYMAP_MACRO) {
+      int hx=(int)((int64_t)q->ex*(w-1)/65535),hy=(int)((int64_t)q->ey*(h-1)/65535);
+      if(keymap_contains((struct keymap_rect){hx-12,hy-12,24,24},x,y))return 300+i;
+    }
     if(q->kind==KEYMAP_SKILL&&q->cancel_key&&keymap_contains((struct keymap_rect){
        (int)((int64_t)q->cancel_x*(w-1)/65535)-12,(int)((int64_t)q->cancel_y*(h-1)/65535)-12,24,24},x,y))return 700+i;
     int cx = (int)(((int64_t)m->points[i].nx * (w - 1) + 32767) / 65535);
     int cy = (int)(((int64_t)m->points[i].ny * (h - 1) + 32767) / 65535);
-    if (keymap_contains((struct keymap_rect){cx + 14, cy - 36, 24, 24}, x, y))
-      return 100 + i;
     if(q->kind!=KEYMAP_DPAD&&q->kind!=KEYMAP_WALK&&q->source!=KEYMAP_SOURCE_POINTER&&
        keymap_contains((struct keymap_rect){cx-24,cy-11,48,22},x,y))return 600+i;
     int dx = x - cx, dy = y - cy;
@@ -395,6 +591,10 @@ static int keymap_point_hit(const struct keymap_model *m, int w, int h, int x,
       return 200 + i;
   }
   return 0;
+}
+static int keymap_point_hit(const struct keymap_model *m, int w, int h, int x,
+                            int y) {
+  return keymap_point_hit_ex(m,w,h,x,y,keymap_modern(w,h));
 }
 
 /* Numeric rows decrement on the left and increment on the right. */
@@ -507,6 +707,7 @@ static void keymap_history_step(struct keymap_overlay *f,int delta) {
   int i=f->history_index+delta;if(!f->history||i<0||i>=f->history_count)return;
   f->history_index=i;f->model=f->history[i];f->model.placing=0;
   f->model.error=0;f->binding_capture=0;f->dragging=0;f->inspector_scroll=0;
+  f->popup_open=0;f->menu_open=0;f->numeric_capture=0;
   if(f->baseline_valid)f->model.dirty=!keymap_same_controls(&f->baseline,&f->model);
 }
 /* Says which control keeps the draft from being saved and selects it. */
@@ -542,10 +743,13 @@ static void keymap_editor_explain(struct keymap_overlay *f) {
   }
   keymap_status(f,1,"Two controls cannot be used together. Delete one of them.");
 }
-static void keymap_property_action(struct keymap_overlay *f,int i,int delta) {
-  int fields[32],n=keymap_inspector_fields(f,fields),row=i+f->inspector_scroll;
-  if(row<0||row>=n)return;
-  struct keymap_point *q=&f->model.points[f->model.selected],old=*q;int field=fields[row];
+/* One step of a setting: delta -1/+1 from a row's arrows, 0 from its middle
+ * (toggle, next choice, or start typing a number). */
+static void keymap_field_action(struct keymap_overlay *f,int field,int delta) {
+  int fields[32],n=keymap_inspector_fields(f,fields),present=0;
+  for(int i=0;i<n;++i)if(fields[i]==field)present=1;
+  if(!present)return;
+  struct keymap_point *q=&f->model.points[f->model.selected],old=*q;
   int was_valid=keymap_valid(&f->model,0);
   keymap_history_init(f);f->numeric_capture=0;
   if(field==KP_BIND||field==KP_UP||field==KP_LEFT||field==KP_DOWN||field==KP_RIGHT||field==KP_WALK_KEY||field==KP_SUSPEND||field==KP_CANCEL_KEY){f->binding_capture=1;f->capture_field=field;return;}
@@ -559,7 +763,7 @@ static void keymap_property_action(struct keymap_overlay *f,int i,int delta) {
     case KP_DIRECTIONS:if(q->up_key==103){q->up_key=17;q->left_key=30;q->down_key=31;q->right_key=32;}else{q->up_key=103;q->left_key=105;q->down_key=108;q->right_key=106;}q->key=q->up_key;break;
     case KP_WALK_RADIUS:v=&q->walk_radius;step=10;min=10;max=100;if(!*v)*v=40;break;
     case KP_CAPTURE:if(q->activation||f->capture_status){
-      q->activation=(q->activation+1)%3;
+      q->activation=(q->activation+(delta<0?2:1))%3;
       if(!q->activation)q->suspend_key=0;
       if(q->activation!=KEYMAP_CAMERA_AUTO&&!q->key){f->binding_capture=1;f->capture_field=KP_BIND;}
     }break;
@@ -569,7 +773,7 @@ static void keymap_property_action(struct keymap_overlay *f,int i,int delta) {
     case KP_DRAG:q->drag_shot=!q->drag_shot;break;
     case KP_ZOOM_TRIGGER:q->activation=q->activation==KEYMAP_ZOOM_CTRL?KEYMAP_ZOOM_SCROLL:KEYMAP_ZOOM_CTRL;break;
     case KP_ZOOM_CENTRE:q->invert_y=q->invert_y==KEYMAP_ZOOM_AT_SPOT?KEYMAP_ZOOM_AT_POINTER:KEYMAP_ZOOM_AT_SPOT;break;
-    case KP_SKILL_MODE:q->skill_mode=(q->skill_mode+1)%3;break;
+    case KP_SKILL_MODE:q->skill_mode=(q->skill_mode+(delta<0?2:1))%3;break;
     case KP_CANCEL_X:case KP_CANCEL_Y:v=field==KP_CANCEL_X?&q->cancel_x:&q->cancel_y;step=1024;break;
   }
   /* Typing starts from the shown value; the first digit replaces it. */
@@ -584,6 +788,10 @@ static void keymap_property_action(struct keymap_overlay *f,int i,int delta) {
     *q=old;f->model.error=1;return;
   }
   f->model.dirty=1;f->model.error=keymap_valid(&f->model,0)?0:1;keymap_history_commit(f);
+}
+static void keymap_property_action(struct keymap_overlay *f,int i,int delta) {
+  int fields[32],n=keymap_inspector_fields(f,fields),row=i+f->inspector_scroll;
+  if(row>=0&&row<n)keymap_field_action(f,fields[row],delta);
 }
 static void keymap_numeric_apply(struct keymap_overlay *f) {
   if(f->model.selected<0||f->model.selected>=f->model.count){f->numeric_capture=0;return;}
@@ -656,22 +864,153 @@ static int keymap_editor_assign(struct keymap_overlay *f,int source,int key) {
   if(was_valid&&!keymap_valid(&f->model,0)){*q=old;f->model.error=1;keymap_status(f,1,"That key cannot be used for this setting");return 0;}
   f->model.dirty=1;f->model.error=keymap_valid(&f->model,0)?0:1;keymap_history_commit(f);return 1;
 }
-static void keymap_editor_scroll(struct keymap_overlay *f,int delta) {
+/* ---- Settings popup beside the selected control ---- */
+enum { KW_KEY,KW_TOGGLE,KW_STEPPER,KW_NUMBER,KW_ACTION };
+static int keymap_field_widget(int field) {
+  switch(field) {
+    case KP_BIND:case KP_UP:case KP_LEFT:case KP_DOWN:case KP_RIGHT:case KP_WALK_KEY:case KP_SUSPEND:case KP_CANCEL_KEY:return KW_KEY;
+    case KP_INVERT:case KP_DRAG:return KW_TOGGLE;
+    case KP_END:case KP_DIRECTIONS:case KP_CAPTURE:case KP_SKILL_MODE:case KP_ZOOM_TRIGGER:case KP_ZOOM_CENTRE:return KW_STEPPER;
+    case KP_MORE:case KP_CLONE:return KW_ACTION;
+  }
+  return KW_NUMBER;
+}
+static const char *keymap_popup_name(const struct keymap_overlay *f,const struct keymap_point *q,int field) {
+  switch(field) {
+    case KP_BIND:return q->kind==KEYMAP_LOOK?"Lock key":"Key";
+    case KP_END:return q->kind==KEYMAP_SWIPE?"End":"Type";
+    case KP_DURATION:return q->kind==KEYMAP_REPEAT?"Tap every":"Duration";
+    case KP_REPEATS:return "Repeats";
+    case KP_RADIUS:case KP_SKILL_RADIUS:return "Radius";
+    case KP_RAMP:return "Smooth start";case KP_DIRECTIONS:return "Keys";
+    case KP_WALK_KEY:return "Walk key";case KP_WALK_RADIUS:return "Walk reach";
+    case KP_CAPTURE:return "Lock";case KP_SUSPEND:return "Cursor key";
+    case KP_WIDTH:return "Area width";case KP_HEIGHT:return "Area height";
+    case KP_SENSX:return q->kind==KEYMAP_ZOOM?"Speed":"Sensitivity";case KP_SENSY:return "Up/down";
+    case KP_INVERT:return "Invert";case KP_DRAG:return "Drag to aim";
+    case KP_SKILL_MODE:return "Cast mode";
+    case KP_ZOOM_TRIGGER:return "Zoom with";case KP_ZOOM_CENTRE:return "Centre";
+    case KP_MORE:return f->popup_more?"Less":"More...";case KP_CLONE:return "Copy this control";
+  }
+  return keymap_field_name(q,field);
+}
+static const char *keymap_popup_value(const struct keymap_overlay *f,const struct keymap_point *q,int field,char *b,int n) {
+  if(f->binding_capture&&field==f->capture_field)return "press a key";
+  if(f->numeric_capture&&field==f->numeric_field){snprintf(b,n,"%d_",f->numeric_value);return b;}
+  switch(field) {
+    case KP_BIND:return keymap_binding_name(q->source,q->key,b,n);
+    case KP_UP:case KP_LEFT:case KP_DOWN:case KP_RIGHT:return keymap_label(keymap_dpad_key(q,field-KP_UP),b,n);
+    case KP_WALK_KEY:return q->walk_key?keymap_label(q->walk_key,b,n):"none";
+    case KP_SUSPEND:return q->suspend_key?keymap_label(q->suspend_key,b,n):"none";
+    case KP_CANCEL_KEY:return q->cancel_key?keymap_label(q->cancel_key,b,n):"none";
+    case KP_END:return keymap_effective_hold(q)?"Hold":q->kind==KEYMAP_SWIPE?"Release":"Tap";
+    case KP_DIRECTIONS:return !q->up_key||q->up_key==17?"W A S D":q->up_key==103?"Arrows":"Custom";
+    case KP_CAPTURE:{const char *modes[]={"While held","Key toggles","Always on"};return modes[q->activation%3];}
+    case KP_SKILL_MODE:{const char *modes[]={"On release","At once","Press again"};return modes[q->skill_mode%3];}
+    case KP_ZOOM_TRIGGER:return q->activation==KEYMAP_ZOOM_CTRL?"Ctrl+scroll":"Scroll";
+    case KP_ZOOM_CENTRE:return q->invert_y==KEYMAP_ZOOM_AT_SPOT?"This spot":"Pointer";
+    case KP_INVERT:return q->invert_y?"On":"Off";case KP_DRAG:return q->drag_shot?"On":"Off";
+    case KP_MORE:case KP_CLONE:return "";
+  }
+  snprintf(b,n,"%d%s",keymap_field_value(q,field),field==KP_DURATION||field==KP_RAMP?" ms":field==KP_REPEATS?"":"%");
+  return b;
+}
+static int keymap_field_enabled(const struct keymap_overlay *f,int field) {
+  if(field==KP_CAPTURE)return f->model.points[f->model.selected].activation||f->capture_status>0;
+  if(field==KP_CLONE)return keymap_editor_can_clone(f);
+  return 1;
+}
+/* The three settings people change most come first; "More..." lists the rest. */
+static int keymap_popup_fields(const struct keymap_overlay *f,int *out) {
+  static const int lead[][3]={
+    {KP_BIND,KP_END,KP_DURATION},{KP_DIRECTIONS,KP_RADIUS,KP_WALK_KEY},{KP_BIND,KP_DURATION,KP_END},{KP_BIND,KP_DURATION,0},
+    {KP_SKILL_MODE,KP_CANCEL_KEY,KP_SKILL_RADIUS},{KP_BIND,KP_REPEATS,KP_DURATION},{KP_BIND,0,0},{0,0,0},
+    {KP_BIND,KP_SENSX,KP_INVERT},{KP_RADIUS,0,0},{KP_ZOOM_TRIGGER,KP_ZOOM_CENTRE,KP_SENSX}};
+  int all[32],n=keymap_inspector_fields(f,all),count=0;
+  if(f->model.selected<0||f->model.selected>=f->model.count)return 0;
+  int kind=f->model.points[f->model.selected].kind;
+  if(kind<0||kind>KEYMAP_ZOOM)return 0;
+  for(int a=0;a<3;++a)for(int i=0;i<n;++i)if(all[i]==lead[kind][a])out[count++]=all[i];
+  if(f->popup_more) {
+    for(int i=0;i<n;++i){int first=0;for(int a=0;a<3;++a)if(all[i]==lead[kind][a])first=1;if(!first)out[count++]=all[i];}
+    out[count++]=KP_CLONE;
+  }
+  out[count++]=KP_MORE;
+  return count;
+}
+struct keymap_popup { int rows,count,scroll,fields[40]; struct keymap_rect box,close,row[16]; };
+/* Beside the control: right of it, else left, else below or above; always
+ * inside the window and clear of the top bar. No popup in windows too small
+ * for it - those keep the classic panel. */
+static struct keymap_popup keymap_popup_layout(const struct keymap_overlay *f,int w,int h) {
+  struct keymap_popup u={0};const struct keymap_model *m=&f->model;
+  if(!f->popup_open||!keymap_modern(w,h)||m->selected<0||m->selected>=m->count)return u;
+  u.count=keymap_popup_fields(f,u.fields);
+  u.rows=(h-32-4-26-6)/24;
+  if(u.rows>16)u.rows=16;
+  if(u.rows>u.count)u.rows=u.count;
+  u.scroll=f->popup_scroll<0?0:f->popup_scroll>u.count-u.rows?u.count-u.rows:f->popup_scroll;
+  const struct keymap_point *q=&m->points[m->selected];
+  int cx=(int)(((int64_t)q->nx*(w-1)+32767)/65535),cy=(int)(((int64_t)q->ny*(h-1)+32767)/65535);
+  int pw=236,ph=26+u.rows*24+6,x=cx+48,y=cy-26,right=w;
+  /* An open palette strip keeps its cells: the popup stays left of it. */
+  if(!f->detached&&f->strip_open)right=keymap_strip_layout(f,w,h).box.x;
+  if(x+pw>right-4)x=cx-48-pw;
+  if(x<4) {
+    /* No room on either side: centre it under the control, or above. */
+    x=cx-pw/2;y=cy+46;
+    if(y+ph>h-4)y=cy-46-ph;
+  }
+  if(x+pw>right-4)x=right-4-pw;
+  if(x<4)x=4;
+  if(y<32)y=32;
+  if(y+ph>h-4)y=h-4-ph;
+  u.box=(struct keymap_rect){x,y,pw,ph};
+  u.close=(struct keymap_rect){x+pw-26,y+2,24,22};
+  for(int i=0;i<u.rows;++i)u.row[i]=(struct keymap_rect){x+6,y+26+i*24,pw-12,22};
+  return u;
+}
+/* Where in a row the click landed: its left arrow, its right arrow, or the middle. */
+static int keymap_popup_delta(struct keymap_rect r,int field,int x) {
+  int kind=keymap_field_widget(field);
+  if(kind!=KW_STEPPER&&kind!=KW_NUMBER)return 0;
+  return x>=r.x+r.w-110&&x<r.x+r.w-88?-1:x>=r.x+r.w-22?1:0;
+}
+static void keymap_editor_scroll_at(struct keymap_overlay *f,int delta,int on_panel) {
+  int w=f->piece.width,h=f->piece.height,big=keymap_modern(w,h);
+  if(big&&f->popup_open&&!on_panel) {
+    struct keymap_popup u=keymap_popup_layout(f,w,h);
+    if(u.box.w){int limit=u.count-u.rows;f->popup_scroll=u.scroll+delta;
+      if(f->popup_scroll<0)f->popup_scroll=0;
+      if(f->popup_scroll>limit)f->popup_scroll=limit;
+      return;}
+  }
+  if(big&&!f->detached) {
+    struct keymap_strip s=keymap_strip_layout(f,w,h);
+    if(s.open){int limit=s.total-s.rows;f->palette_scroll=s.scroll+delta;
+      if(f->palette_scroll<0)f->palette_scroll=0;
+      if(f->palette_scroll>limit)f->palette_scroll=limit;}
+    return;
+  }
   struct keymap_layout l=keymap_controls_layout(f);
   int fields[32],count=f->type_open?keymap_palette_count(f):keymap_inspector_fields(f,fields);
   int *offset=f->type_open?&f->palette_scroll:&f->inspector_scroll;
   int limit=count-l.rows;if(limit<0)limit=0;*offset+=delta;if(*offset<0)*offset=0;if(*offset>limit)*offset=limit;
 }
+static void keymap_editor_scroll(struct keymap_overlay *f,int delta) {
+  keymap_editor_scroll_at(f,delta,0);
+}
 
+/* 0 fine, 1 no key yet, 2 shares a key with another control. */
 static int keymap_control_problem(const struct keymap_model *m,int index) {
   const struct keymap_point *q=&m->points[index];
   if(!q->key&&q->source!=KEYMAP_SOURCE_POINTER)return 1;
   int keys[8],n=keymap_key_reservations(q,keys);
   for(int i=0;i<m->count;++i)if(i!=index){
     const struct keymap_point *p=&m->points[i];
-    if(q->key&&q->key==p->key&&q->source==p->source)return 1;
+    if(q->key&&q->key==p->key&&q->source==p->source)return 2;
     int other[8],count=keymap_key_reservations(p,other);
-    for(int a=0;a<n;++a)for(int b=0;b<count;++b)if(keys[a]==other[b])return 1;
+    for(int a=0;a<n;++a)for(int b=0;b<count;++b)if(keys[a]==other[b])return 2;
   }
   return 0;
 }
@@ -701,6 +1040,8 @@ static const char *keymap_editor_hint(const struct keymap_overlay *f,char *b,int
       f->capture_field==KP_WALK_KEY||f->capture_field==KP_SUSPEND||f->capture_field==KP_CANCEL_KEY?"Del clears it. ":"");
     return b;
   }
+  if(f->help_open)return "Click anywhere or press a key to close Help";
+  if(f->menu_open)return "Pick a control to add at this spot. Esc closes.";
   if(m->placing){snprintf(b,n,"%s: click the game where the button is. Esc cancels.",keymap_tool_label(f->placement_kind));return b;}
   if(f->type_open)return "Pick a control, then click the game where its button is";
   if(f->status[0])return f->status;
@@ -713,6 +1054,331 @@ static const char *keymap_editor_hint(const struct keymap_overlay *f,char *b,int
   if(!m->count)return "Click Add and pick a control, or double-click the game to add a Tap";
   return "Click a control to edit it. Double-click the game to add a Tap.";
 }
+/* Redesigned status line: a pill as wide as its text at the bottom left. An
+ * empty profile shows the centred first-run lines instead. */
+static struct keymap_rect keymap_status_rect(const struct keymap_overlay *f,int w,int h) {
+  const struct keymap_model *m=&f->model;char b[128];
+  if(!m->count&&!m->placing&&!m->error&&!f->status[0]&&!f->binding_capture&&!f->numeric_capture&&
+     !f->save_pending&&!f->confirm_discard&&!f->menu_open&&!f->help_open)return (struct keymap_rect){0};
+  const char *hint=keymap_editor_hint(f,b,sizeof(b));
+  struct keymap_strip s=keymap_strip_layout(f,w,h);
+  int room=(s.open&&s.box.y+s.box.h>h-44?s.box.x-4:w)-16,tw=keymap_text_width(hint,1)+14;
+  if(tw<=room)return (struct keymap_rect){8,h-32,tw,24};
+  return (struct keymap_rect){8,h-40,room,32};
+}
+/* Chrome under a canvas point outside the classic layout: 0 means the game.
+ * Used for both the docked redesign and the canvas of detached tools. */
+static int keymap_canvas_hit_at(const struct keymap_overlay *f,int w,int h,int x,int y) {
+  int big=keymap_modern(w,h);
+  if(!f->detached&&big&&f->help_open) {
+    struct keymap_help s=keymap_help_layout(w,h);
+    return keymap_contains(s.playback,x,y)?9:keymap_contains(s.visibility,x,y)?10:57;
+  }
+  if(big&&f->menu_open) {
+    struct keymap_menu g=keymap_menu_layout(w,h,f->menu_x,f->menu_y);
+    for(int i=0;i<KEYMAP_PALETTE_ALL;++i)if(keymap_contains(keymap_menu_cell(&g,i),x,y))return 80+i;
+    return keymap_contains(g.box,x,y)?-1:79;
+  }
+  if(f->detached){if(keymap_contains((struct keymap_rect){12,12,60,26},x,y))return 17;}
+  else {
+    struct keymap_bar b=keymap_bar_layout(f,w);
+    struct keymap_rect r[]={b.save,b.cancel,b.help,b.test,b.redo,b.undo,b.reason};
+    int id[]={2,5,36,14,12,11,37};
+    for(int i=0;i<7;++i)if(keymap_contains(r[i],x,y))return id[i];
+    if(keymap_contains(b.bar,x,y))return -1;
+  }
+  if(big) {
+    struct keymap_popup u=keymap_popup_layout(f,w,h);
+    if(keymap_contains(u.close,x,y))return 60;
+    for(int i=0;i<u.rows;++i)if(keymap_contains(u.row[i],x,y))return 61+i;
+    if(keymap_contains(u.box,x,y))return -1;
+  }
+  if(!f->detached) {
+    struct keymap_strip s=keymap_strip_layout(f,w,h);
+    if(keymap_contains(s.tab,x,y))return 38;
+    for(int i=0;s.open&&i<KEYMAP_PALETTE_ALL;++i)if(keymap_contains(keymap_strip_cell(&s,i),x,y))return 40+i;
+    if(keymap_contains(s.up,x,y))return 15;
+    if(keymap_contains(s.down,x,y))return 16;
+    if(keymap_contains(s.detach,x,y))return 17;
+    if(keymap_contains(s.box,x,y))return -1;
+    if(keymap_contains(keymap_status_rect(f,w,h),x,y))return -1;
+  }
+  return 0;
+}
+/* 1: the classic side panel (small windows), 2: the redesign, 0: the canvas
+ * of detached tools, which keeps only Dock, the popup and the palette. */
+static int keymap_canvas_mode(const struct keymap_overlay *f) {
+  return f->detached?0:keymap_modern(f->piece.width,f->piece.height)?2:1;
+}
+static int keymap_chrome_hit(const struct keymap_overlay *f,int x,int y) {
+  if(keymap_canvas_mode(f)==1)return keymap_ui_hit(keymap_layout(f->piece.width,f->piece.height,f->panel_hidden),x,y);
+  return keymap_canvas_hit_at(f,f->piece.width,f->piece.height,x,y);
+}
+
+/* Palette glyphs, drawn from rings, lines and boxes in a 22 px cell. */
+static void keymap_glyph(uint32_t *p,int w,int h,int cx,int cy,int tool,uint32_t c) {
+  switch(tool) {
+    case KEYMAP_BASIC:keymap_control_ring(p,w,h,cx,cy,9,c);keymap_control_ring(p,w,h,cx,cy,8,c);keymap_disc(p,w,h,cx,cy,3,c);break;
+    case KT_HOLD:keymap_control_ring(p,w,h,cx,cy,9,c);keymap_control_ring(p,w,h,cx,cy,8,c);keymap_disc(p,w,h,cx,cy,6,c);break;
+    case KEYMAP_REPEAT:keymap_control_ring(p,w,h,cx,cy,10,c);keymap_control_ring(p,w,h,cx,cy,6,c);keymap_control_ring(p,w,h,cx,cy,5,c);keymap_disc(p,w,h,cx,cy,2,c);break;
+    case KEYMAP_DPAD:keymap_control_ring(p,w,h,cx,cy,10,c);
+      keymap_box(p,w,h,(struct keymap_rect){cx-2,cy-7,4,5},0,c);keymap_box(p,w,h,(struct keymap_rect){cx-2,cy+3,4,5},0,c);
+      keymap_box(p,w,h,(struct keymap_rect){cx-7,cy-2,5,4},0,c);keymap_box(p,w,h,(struct keymap_rect){cx+3,cy-2,5,4},0,c);break;
+    case KEYMAP_LOOK:keymap_frame(p,w,h,(struct keymap_rect){cx-10,cy-7,21,15},2,c);keymap_disc(p,w,h,cx,cy,2,c);
+      keymap_line(p,w,h,cx-6,cy,cx-4,cy,1,c);keymap_line(p,w,h,cx+4,cy,cx+6,cy,1,c);break;
+    case KT_SHOOT:keymap_control_ring(p,w,h,cx,cy,6,c);keymap_control_ring(p,w,h,cx,cy,5,c);
+      keymap_line(p,w,h,cx-10,cy,cx-3,cy,1,c);keymap_line(p,w,h,cx+3,cy,cx+10,cy,1,c);
+      keymap_line(p,w,h,cx,cy-10,cx,cy-3,1,c);keymap_line(p,w,h,cx,cy+3,cx,cy+10,1,c);break;
+    case KEYMAP_SKILL:keymap_control_ring(p,w,h,cx-4,cy+3,6,c);keymap_control_ring(p,w,h,cx-4,cy+3,5,c);
+      keymap_line(p,w,h,cx,cy-1,cx+7,cy-8,2,c);keymap_box(p,w,h,(struct keymap_rect){cx+6,cy-10,5,5},0,c);break;
+    case KEYMAP_SWIPE:keymap_disc(p,w,h,cx-8,cy,3,c);keymap_line(p,w,h,cx-5,cy-1,cx+8,cy-1,2,c);
+      keymap_line(p,w,h,cx+4,cy-5,cx+8,cy-1,2,c);keymap_line(p,w,h,cx+4,cy+3,cx+8,cy-1,2,c);break;
+    case KEYMAP_ZOOM:keymap_disc(p,w,h,cx-7,cy+6,3,c);keymap_disc(p,w,h,cx+7,cy-6,3,c);
+      keymap_line(p,w,h,cx-3,cy+2,cx+3,cy-3,1,c);keymap_line(p,w,h,cx-9,cy-8,cx-3,cy-8,1,c);keymap_line(p,w,h,cx-6,cy-11,cx-6,cy-5,1,c);break;
+    case KEYMAP_MACRO:keymap_box(p,w,h,(struct keymap_rect){cx-10,cy+3,6,6},1,c);keymap_box(p,w,h,(struct keymap_rect){cx-3,cy-3,6,6},1,c);
+      keymap_box(p,w,h,(struct keymap_rect){cx+4,cy-9,6,6},1,c);break;
+    case KEYMAP_AIM:keymap_control_ring(p,w,h,cx,cy,9,c);keymap_line(p,w,h,cx-9,cy,cx+9,cy,1,c);keymap_line(p,w,h,cx,cy-9,cx,cy+9,1,c);break;
+    case KEYMAP_MOUSE_TOUCH:keymap_line(p,w,h,cx-5,cy-9,cx-5,cy+6,2,c);keymap_line(p,w,h,cx-5,cy-9,cx+6,cy+2,2,c);
+      keymap_line(p,w,h,cx-5,cy+6,cx-1,cy+2,2,c);keymap_line(p,w,h,cx-1,cy+2,cx+6,cy+2,2,c);keymap_line(p,w,h,cx,cy+3,cx+3,cy+9,2,c);break;
+    case KEYMAP_WALK:keymap_frame(p,w,h,(struct keymap_rect){cx-7,cy-10,14,20},2,c);keymap_box(p,w,h,(struct keymap_rect){cx,cy-10,7,9},0,c);
+      keymap_line(p,w,h,cx-7,cy-2,cx+6,cy-2,1,c);break;
+    default:keymap_control_ring(p,w,h,cx-5,cy+2,6,c);keymap_control_ring(p,w,h,cx+5,cy+2,6,c);
+      keymap_line(p,w,h,cx-2,cy-9,cx+2,cy-9,2,c);keymap_line(p,w,h,cx,cy-11,cx,cy-7,2,c);
+  }
+}
+/* A palette cell: glyph above, name below on one line or two. */
+static void keymap_cell_paint(uint32_t *p,int w,int h,struct keymap_rect r,int tool,int active) {
+  if(r.w<=0)return;
+  const char *name=keymap_tool_short(tool);char first[32];int cut=0,room=r.w-4;
+  keymap_box(p,w,h,r,5,active?0xff167cbb:0xff293748);
+  keymap_glyph(p,w,h,r.x+r.w/2,r.y+13,tool,active?0xffffffff:0xff8cdbff);
+  if(keymap_text_width(name,1)>room)
+    for(int i=0;name[i]&&i<(int)sizeof(first)-1;++i) {
+      first[i]=name[i];first[i+1]=0;
+      if(name[i+1]!=' ')continue;
+      if(keymap_text_width(first,1)>room)break;
+      cut=i+1;
+    }
+  if(!cut){keymap_text_centre(p,w,h,r.x+r.w-1,r.x+r.w/2,r.y+29,name,0xffedf6ff,1);return;}
+  first[cut]=0;
+  keymap_text_centre(p,w,h,r.x+r.w-1,r.x+r.w/2,r.y+24,first,0xffedf6ff,1);
+  keymap_text_centre(p,w,h,r.x+r.w-1,r.x+r.w/2,r.y+35,name+cut+1,0xffedf6ff,1);
+}
+static void keymap_square(uint32_t *p,int w,int h,int x,int y) {
+  keymap_box(p,w,h,(struct keymap_rect){x-5,y-5,10,10},0,0xff0d1620);
+  keymap_box(p,w,h,(struct keymap_rect){x-4,y-4,8,8},0,0xffeaf6ff);
+}
+static void keymap_cross(uint32_t *p,int w,int h,int cx,int cy,int r,uint32_t color) {
+  keymap_line(p,w,h,cx-r,cy-r,cx+r-1,cy+r-1,2,color);keymap_line(p,w,h,cx-r,cy+r-1,cx+r-1,cy-r,2,color);
+}
+static void keymap_gear(uint32_t *p,int w,int h,int cx,int cy,uint32_t color,uint32_t hole) {
+  static const int tx[]={0,5,7,5,0,-5,-7,-5},ty[]={-7,-5,0,5,7,5,0,-5};
+  for(int k=0;k<8;++k)keymap_box(p,w,h,(struct keymap_rect){cx+tx[k]-1,cy+ty[k]-1,3,3},0,color);
+  keymap_disc(p,w,h,cx,cy,5,color);keymap_disc(p,w,h,cx,cy,2,hole);
+}
+/* One control on the canvas. The selected one carries its own tools: a
+ * thicker ring, a delete box, a settings gear and square resize handles.
+ * Hook for per-control text labels: draw them here beside `caption`, and in
+ * keymap_hints_paint for the passive markers shown while playing. */
+static void keymap_marker_paint(uint32_t *p,int w,int h,const struct keymap_overlay *f,int i,int gear) {
+  const struct keymap_model *m=&f->model;const struct keymap_point *q=&m->points[i];
+  int cx=(int)(((int64_t)q->nx*(w-1)+32767)/65535),cy=(int)(((int64_t)q->ny*(h-1)+32767)/65535);
+  int chosen=i==m->selected,state=keymap_control_problem(m,i);
+  if((chosen&&m->error==1)||f->problem==i+1)state=2;
+  uint32_t line=0xff32b8f5;
+  if(q->kind==KEYMAP_LOOK) {
+    int left=(int)((int64_t)(q->nx-q->look_width)*(w-1)/65535),top=(int)((int64_t)(q->ny-q->look_height)*(h-1)/65535);
+    int right=(int)((int64_t)(q->nx+q->look_width)*(w-1)/65535),bottom=(int)((int64_t)(q->ny+q->look_height)*(h-1)/65535);
+    keymap_frame(p,w,h,(struct keymap_rect){left,top,right-left+2,bottom-top+2},2,line);
+  }
+  if(q->kind==KEYMAP_SKILL&&q->radius)keymap_control_ring(p,w,h,cx,cy,keymap_radius_pixels(q,w,h),0xff7ad2c6);
+  if(q->kind==KEYMAP_WALK)keymap_control_ring(p,w,h,cx,cy,keymap_radius_pixels(q,w,h),line);
+  if(q->kind==KEYMAP_SKILL&&q->cancel_key){
+    int xx=(int)((int64_t)q->cancel_x*(w-1)/65535),yy=(int)((int64_t)q->cancel_y*(h-1)/65535);
+    keymap_box(p,w,h,(struct keymap_rect){xx-11,yy-11,22,22},5,0xff8d3349);
+    keymap_text_scaled(p,w,h,xx-keymap_text_width("C",1)/2,yy-4,"C",0xfff6dce2,1);
+    keymap_text_scaled(p,w,h,xx-keymap_text_width("Cancel",1)/2,yy+13,"Cancel",0xfff0a8b6,1);
+  }
+  if(q->kind==KEYMAP_DPAD){
+    int r=keymap_radius_pixels(q,w,h),inner=r*5/8<40&&r>52?40:r*5/8,dx[]={0,-inner,0,inner},dy[]={-inner,0,inner,0};
+    for(int yy=-r;yy<=r;++yy)for(int xx=-r;xx<=r;++xx){int d=xx*xx+yy*yy;
+      if(d<r*r&&(r<2||d>(r-2)*(r-2)))keymap_dot(p,w,h,cx+xx,cy+yy,line);}
+    for(int d=0;d<4;++d){char b[20];const char *text=keymap_label(keymap_dpad_key(q,d),b,sizeof(b));keymap_text_scaled(p,w,h,cx+dx[d]-keymap_text_width(text,1)/2,cy+dy[d]-4,text,0xffc4e9ff,1);}
+  }
+  if(q->kind==KEYMAP_SWIPE||q->kind==KEYMAP_SKILL||q->kind==KEYMAP_AIM||q->kind==KEYMAP_MACRO){
+    int hx=(int)((int64_t)q->ex*(w-1)/65535),hy=(int)((int64_t)q->ey*(h-1)/65535);
+    keymap_line(p,w,h,cx,cy,hx,hy,1,line);
+    keymap_box(p,w,h,(struct keymap_rect){hx-10,hy-10,20,20},4,0xffa8edff);
+    const char *mark=q->kind==KEYMAP_SWIPE?">":"E";
+    keymap_text_scaled(p,w,h,hx-keymap_text_width(mark,1)/2,hy-4,mark,0xff172331,1);
+  }
+  /* Ring: thicker when selected, dashed amber without a key, red on a clash. */
+  int fill=chosen?24:25,outer=chosen?29:28;
+  uint32_t ring=state==2?0xffff5a5a:state==1?0xffffc266:chosen?0xffa8edff:line;
+  for (int y = -outer; y <= outer; ++y)
+    for (int x = -outer; x <= outer; ++x) {
+      int d = x * x + y * y;
+      if (d > outer * outer) continue;
+      if (d <= fill * fill) keymap_dot(p,w,h,cx+x,cy+y,chosen ? 0xdd163751 : 0xc0142233);
+      else if (state!=1||((x<0?-x:x)+(y<0?-y:y))/5%2) keymap_dot(p,w,h,cx+x,cy+y,ring);
+    }
+  char key[20];
+  int waiting=f->binding_capture&&chosen;
+  const char *label = state==1?"?":keymap_point_label(q, key, sizeof(key));
+  int scale = keymap_text_width(label,2)>36?1:2;
+  /* The selected control lifts its text clear of the gear box. */
+  if(!waiting)keymap_text_scaled(p, w, h, cx-keymap_text_width(label,scale)/2, cy - (chosen?13:7),
+                     label, state==1?0xffffc266:0xfff3faff, scale);
+  /* Per-control text labels would replace this caption. Inside the ring the
+   * long names are shortened; the popup title carries the full name. */
+  const char *caption=keymap_control_name(q);
+  if(keymap_text_width(caption,1)>44)
+    caption=q->kind==KEYMAP_LOOK?"Camera":q->kind==KEYMAP_REPEAT?"Repeat":q->kind==KEYMAP_AIM?"Aim":
+            q->kind==KEYMAP_MOUSE_TOUCH?"Mouse":q->kind==KEYMAP_WALK?"Move":caption;
+  if(!waiting)keymap_text_scaled(p,w,h,cx-keymap_text_width(caption,1)/2,cy+(chosen?5:12),caption,0xff8cdbff,1);
+  if(chosen) {
+    int xs[4],ys[4];
+    if(keymap_handles(q,w,h,xs,ys))for(int k=0;k<4;++k)keymap_square(p,w,h,xs[k],ys[k]);
+    struct keymap_rect x_box=keymap_affordance(w,h,cx,cy,0),gear_box=keymap_affordance(w,h,cx,cy,1);
+    keymap_box(p,w,h,(struct keymap_rect){x_box.x+1,x_box.y+1,22,22},5,0xff8d3349);
+    keymap_cross(p,w,h,x_box.x+12,x_box.y+12,5,0xffffffff);
+    if(gear) {
+      keymap_box(p,w,h,(struct keymap_rect){gear_box.x+1,gear_box.y+1,22,22},5,f->popup_open?0xff167cbb:0xff2a4257);
+      keymap_gear(p,w,h,gear_box.x+12,gear_box.y+12,0xffeaf6ff,f->popup_open?0xff167cbb:0xff2a4257);
+    }
+  }
+  if(waiting){
+    /* The prompt sits on the control that is waiting, not only in a corner. */
+    char prompt[48];
+    if(f->capture_field==KP_BIND||!f->capture_field)snprintf(prompt,sizeof(prompt),"Press a key");
+    else snprintf(prompt,sizeof(prompt),"Press %s",keymap_field_name(q,f->capture_field));
+    int pw=keymap_text_width(prompt,1)+16;
+    struct keymap_rect r={cx-pw/2,cy-11,pw,22};
+    if(r.x<2)r.x=2;
+    if(r.x+pw>w-2)r.x=w-2-pw;
+    keymap_box(p,w,h,r,6,0xff167cbb);
+    keymap_text_scaled(p,w,h,r.x+8,r.y+7,prompt,0xffffffff,1);
+  }
+}
+static void keymap_popup_row_paint(uint32_t *p,int w,int h,struct keymap_rect r,const struct keymap_overlay *f,int field) {
+  const struct keymap_point *q=&f->model.points[f->model.selected];char b[48];
+  int kind=keymap_field_widget(field),enabled=keymap_field_enabled(f,field),ty=r.y+(r.h-10)/2;
+  uint32_t ink=enabled?0xffedf6ff:0xff8191a4;
+  const char *name=keymap_popup_name(f,q,field),*value=keymap_popup_value(f,q,field,b,sizeof(b));
+  if(kind==KW_ACTION) {
+    keymap_box(p,w,h,r,4,0xff223040);
+    keymap_text_centre(p,w,h,r.x+r.w-4,r.x+r.w/2,ty,name,field==KP_MORE?0xff93d9ff:ink,1);
+    return;
+  }
+  struct keymap_rect v={r.x+r.w-110,r.y+1,110,r.h-2};
+  keymap_text_scaled_clipped(p,w,h,v.x-4,r.x+4,ty,name,0xffc9d6e2,1);
+  if(kind==KW_KEY) {
+    int waiting=f->binding_capture&&field==f->capture_field;
+    keymap_box(p,w,h,v,4,waiting?0xff167cbb:0xff293748);
+    keymap_text_centre(p,w,h,v.x+v.w-3,v.x+v.w/2,ty,value,ink,1);
+  } else if(kind==KW_TOGGLE) {
+    int on=value[1]=='n';
+    struct keymap_rect pill={r.x+r.w-36,r.y+4,34,r.h-8};
+    keymap_box(p,w,h,pill,pill.h/2,on?0xff167cbb:0xff3a4656);
+    keymap_disc(p,w,h,on?pill.x+pill.w-pill.h/2-1:pill.x+pill.h/2,pill.y+pill.h/2,pill.h/2-2,0xffedf6ff);
+    keymap_text_scaled_clipped(p,w,h,pill.x-4,pill.x-28,ty,value,ink,1);
+  } else {
+    int typing=f->numeric_capture&&field==f->numeric_field;
+    keymap_box(p,w,h,(struct keymap_rect){v.x,v.y,22,v.h},4,0xff293748);
+    keymap_box(p,w,h,(struct keymap_rect){v.x+88,v.y,22,v.h},4,0xff293748);
+    keymap_text_centre(p,w,h,w,v.x+11,ty,kind==KW_NUMBER?"-":"<",ink,1);
+    keymap_text_centre(p,w,h,w,v.x+99,ty,kind==KW_NUMBER?"+":">",ink,1);
+    if(kind==KW_NUMBER)keymap_box(p,w,h,(struct keymap_rect){v.x+24,v.y,62,v.h},4,typing?0xff167cbb:0xff141d28);
+    keymap_text_centre(p,w,h,v.x+86,v.x+55,ty,value,ink,1);
+  }
+}
+static void keymap_popup_paint(uint32_t *p,int w,int h,const struct keymap_overlay *f) {
+  struct keymap_popup u=keymap_popup_layout(f,w,h);char title[72];
+  if(!u.box.w||(f->dragging&&f->drag_moved))return;
+  keymap_box(p,w,h,(struct keymap_rect){u.box.x-1,u.box.y-1,u.box.w+2,u.box.h+2},9,0xff4b6076);
+  keymap_box(p,w,h,u.box,8,0xfa1c2835);
+  if(u.count>u.rows)snprintf(title,sizeof(title),"%s settings  (%d-%d of %d, scroll)",keymap_control_name(&f->model.points[f->model.selected]),u.scroll+1,u.scroll+u.rows,u.count);
+  else snprintf(title,sizeof(title),"%s settings",keymap_control_name(&f->model.points[f->model.selected]));
+  keymap_text_scaled_clipped(p,w,h,u.close.x-4,u.box.x+10,u.box.y+8,title,0xff93d9ff,1);
+  keymap_cross(p,w,h,u.close.x+12,u.close.y+11,4,0xffc9d6e2);
+  for(int i=0;i<u.rows;++i)keymap_popup_row_paint(p,w,h,u.row[i],f,u.fields[i+u.scroll]);
+}
+static void keymap_menu_paint(uint32_t *p,int w,int h,const struct keymap_overlay *f) {
+  struct keymap_menu g=keymap_menu_layout(w,h,f->menu_x,f->menu_y);
+  /* A small cross marks the spot the new control will land on. */
+  keymap_line(p,w,h,f->menu_x-6,f->menu_y,f->menu_x+6,f->menu_y,2,0xffa8edff);
+  keymap_line(p,w,h,f->menu_x,f->menu_y-6,f->menu_x,f->menu_y+6,2,0xffa8edff);
+  keymap_box(p,w,h,(struct keymap_rect){g.box.x-1,g.box.y-1,g.box.w+2,g.box.h+2},9,0xff4b6076);
+  keymap_box(p,w,h,g.box,8,0xfa19232f);
+  for(int i=0;i<KEYMAP_PALETTE_ALL;++i)keymap_cell_paint(p,w,h,keymap_menu_cell(&g,i),keymap_palette_all[i],0);
+}
+static void keymap_help_paint(uint32_t *p,int w,int h,const struct keymap_overlay *f) {
+  static const char *rows[][2]={
+    {"Double-click the game","Add a Tap there"},{"Right-click the game","Pick any control to add there"},
+    {"Add (top right)","Open the list of controls"},{"Drag a control","Move it; its squares resize it"},
+    {"Click its key","Change the key"},{"Gear or right-click","Open its settings"},
+    {"x box or Del","Delete it"},{"Ctrl + drag","Copy it"},
+    {"Backspace or Ctrl+Z","Undo"},{"Ctrl+Y","Redo"},
+    {"F6","Change the control type"},{"F7","End point at the mouse pointer"},
+    {"F3 / F4","Controls / markers on or off"},{"Esc or F2","Leave the editor"}};
+  struct keymap_help s=keymap_help_layout(w,h);
+  int split=s.box.w>=360?s.box.x+142:s.box.x+128,clip=s.box.x+s.box.w-8;
+  keymap_box(p,w,h,(struct keymap_rect){s.box.x-1,s.box.y-1,s.box.w+2,s.box.h+2},9,0xff4b6076);
+  keymap_box(p,w,h,s.box,8,0xfc19232f);
+  keymap_text_scaled_clipped(p,w,h,clip,s.box.x+12,s.box.y+9,"Shortcuts",0xffedf6ff,2);
+  for(int i=0;i<14;++i) {
+    int y=s.box.y+34+i*15;
+    if(y+12>s.playback.y-4)break;
+    keymap_text_scaled_clipped(p,w,h,split-6,s.box.x+12,y,rows[i][0],0xff93d9ff,1);
+    keymap_text_scaled_clipped(p,w,h,clip,split,y,rows[i][1],0xffdce7f1,1);
+  }
+  keymap_ui_button(p,w,h,s.playback,f->disabled?"Controls: off (F3)":"Controls: on (F3)",!f->disabled,1);
+  keymap_ui_button(p,w,h,s.visibility,f->hints_hidden?"Markers: off (F4)":"Markers: on (F4)",!f->hints_hidden,1);
+}
+/* The redesigned docked chrome: top bar, palette strip, status pill. */
+static void keymap_modern_paint(uint32_t *p,int w,int h,const struct keymap_overlay *f,const char *hint,uint32_t tone,uint32_t ink) {
+  const struct keymap_model *m=&f->model;char text[96];
+  if(!m->count&&!m->placing&&!f->menu_open&&!f->help_open&&!f->confirm_discard) {
+    /* First run: three lines in the middle say how to begin. */
+    static const char *lines[]={"Double-click a game button to add a key","Right-click for more controls","Click Save when done"};
+    int bw=keymap_text_width(lines[0],2)+40;if(bw>w-24)bw=w-24;
+    struct keymap_rect box={(w-bw)/2,(h-86)/2,bw,86};
+    keymap_box(p,w,h,box,8,0xd0101820);
+    for(int i=0;i<3;++i)keymap_text_centre(p,w,h,box.x+box.w-8,w/2,box.y+14+i*22,lines[i],i?0xffc9d6e2:0xffffffff,2);
+  }
+  struct keymap_bar b=keymap_bar_layout(f,w);
+  int blame=keymap_save_problem(m,text,sizeof(text));
+  keymap_box(p,w,h,b.bar,0,0xf2141d28);
+  keymap_box(p,w,h,(struct keymap_rect){0,28,w,1},0,0xff2c3b4d);
+  if(b.reason.w) {
+    keymap_box(p,w,h,b.reason,5,0xff603443);
+    keymap_text_scaled_clipped(p,w,h,b.reason.x+b.reason.w-6,b.reason.x+8,b.reason.y+6,text,0xffffc9bd,1);
+  }
+  if(b.title.w) {
+    if(f->scheme[0])snprintf(text,sizeof(text),"Editing: %s",f->scheme);else snprintf(text,sizeof(text),"Editing controls");
+    keymap_text_scaled_clipped(p,w,h,b.title.x+b.title.w,b.title.x,b.title.y+6,text,0xffc9d6e2,1);
+  }
+  keymap_small_button(p,w,h,b.undo,"Undo",0,f->history_index>0);
+  keymap_small_button(p,w,h,b.redo,"Redo",0,f->history_index+1<f->history_count);
+  keymap_small_button(p,w,h,b.test,"Try",0,keymap_valid(m,1));
+  keymap_small_button(p,w,h,b.help,"Help",f->help_open,1);
+  keymap_small_button(p,w,h,b.cancel,"Cancel",0,!f->save_pending);
+  keymap_small_button(p,w,h,b.save,keymap_editor_dirty(f)?"Save*":"Save",!blame,!blame&&!f->save_pending);
+  struct keymap_strip s=keymap_strip_layout(f,w,h);
+  if(!s.open)keymap_ui_button(p,w,h,s.tab,"+ Add",1,1);
+  else {
+    keymap_box(p,w,h,s.box,8,0xf419232f);
+    keymap_text_scaled_clipped(p,w,h,s.tab.x-4,s.box.x+8,s.box.y+9,s.cols>1?"Add a control":"Add",0xff93d9ff,1);
+    keymap_small_button(p,w,h,s.tab,">",0,1);
+    for(int i=0;i<KEYMAP_PALETTE_ALL;++i)
+      keymap_cell_paint(p,w,h,keymap_strip_cell(&s,i),keymap_palette_all[i],m->placing&&f->placement_kind==keymap_palette_all[i]);
+    keymap_small_button(p,w,h,s.up,"Up",0,s.scroll>0);
+    keymap_small_button(p,w,h,s.down,"Down",0,s.scroll<s.total-s.rows);
+    keymap_small_button(p,w,h,s.detach,"Detach",0,1);
+  }
+  struct keymap_rect status=keymap_status_rect(f,w,h);
+  if(status.w){keymap_box(p,w,h,status,5,tone);keymap_status_paint(p,w,h,status,hint,ink);}
+}
 static void keymap_editor_paint(uint32_t *p,int w,int h,const struct keymap_overlay *f) {
   (void)keymap_text;
   const struct keymap_model *m=&f->model;
@@ -723,81 +1389,15 @@ static void keymap_editor_paint(uint32_t *p,int w,int h,const struct keymap_over
     if(f->panel_paint)keymap_text_scaled(p,w,h,12,62,"Click the game window to try your controls",0xffa8bed4,1);
     return;
   }
-  for (int i = 0; !f->panel_paint&&i < m->count; ++i) {
-    const struct keymap_point *q = &m->points[i];
-    int cx = (int)(((int64_t)q->nx * (w - 1) + 32767) / 65535);
-    int cy = (int)(((int64_t)q->ny * (h - 1) + 32767) / 65535);
-    int chosen = i == m->selected;
-    int problem=keymap_control_problem(m,i)||(chosen&&m->error==1)||f->problem==i+1;
-    int hx=-100,hy=-100;
-    if(q->kind==KEYMAP_SWIPE||q->kind==KEYMAP_SKILL||q->kind==KEYMAP_AIM||q->kind==KEYMAP_MACRO){hx=(int)((int64_t)q->ex*(w-1)/65535);hy=(int)((int64_t)q->ey*(h-1)/65535);}
-    if(q->kind==KEYMAP_DPAD){hx=cx+keymap_radius_pixels(q,w,h);hy=cy;}
-    if(q->kind==KEYMAP_LOOK){hx=(int)((int64_t)(q->nx+q->look_width)*(w-1)/65535);hy=(int)((int64_t)(q->ny+q->look_height)*(h-1)/65535);
-      int left=(int)((int64_t)(q->nx-q->look_width)*(w-1)/65535),top=(int)((int64_t)(q->ny-q->look_height)*(h-1)/65535);
-      keymap_box(p,w,h,(struct keymap_rect){left,top,hx-left,2},0,0xff32b8f5);keymap_box(p,w,h,(struct keymap_rect){left,hy,hx-left,2},0,0xff32b8f5);
-      keymap_box(p,w,h,(struct keymap_rect){left,top,2,hy-top},0,0xff32b8f5);keymap_box(p,w,h,(struct keymap_rect){hx,top,2,hy-top},0,0xff32b8f5);}
-    if(q->kind==KEYMAP_SKILL&&q->radius)keymap_control_ring(p,w,h,cx,cy,keymap_radius_pixels(q,w,h),0xff7ad2c6);
-    if(q->kind==KEYMAP_WALK)keymap_control_ring(p,w,h,cx,cy,keymap_radius_pixels(q,w,h),0xff32b8f5);
-    if(q->kind==KEYMAP_SKILL&&q->cancel_key){
-      int xx=(int)((int64_t)q->cancel_x*(w-1)/65535),yy=(int)((int64_t)q->cancel_y*(h-1)/65535);
-      keymap_box(p,w,h,(struct keymap_rect){xx-11,yy-11,22,22},5,0xff8d3349);
-      keymap_text_scaled(p,w,h,xx-keymap_text_width("C",1)/2,yy-4,"C",0xfff6dce2,1);
-      keymap_text_scaled(p,w,h,xx-keymap_text_width("Cancel",1)/2,yy+13,"Cancel",0xfff0a8b6,1);
-    }
-    if(q->kind==KEYMAP_DPAD){
-      int r=keymap_radius_pixels(q,w,h),dx[]={0,-r,0,r},dy[]={-r,0,r,0};
-      for(int d=0;d<4;++d){char b[20];const char *text=keymap_label(keymap_dpad_key(q,d),b,sizeof(b));keymap_text_scaled(p,w,h,cx+dx[d]-keymap_text_width(text,1)/2,cy+dy[d]-4,text,0xffc4e9ff,1);}
-    }
-    if(hx>=0){
-      if(q->kind==KEYMAP_DPAD){int r=hx-cx;
-        for(int yy=-r;yy<=r;++yy)for(int xx=-r;xx<=r;++xx){int d=xx*xx+yy*yy;
-          if(d<r*r&&(r<2||d>(r-2)*(r-2))&&cx+xx>=0&&cx+xx<w&&cy+yy>=0&&cy+yy<h)p[(size_t)(cy+yy)*w+cx+xx]=0xff32b8f5;}}
-      else if(q->kind!=KEYMAP_LOOK){int dx=hx-cx,dy=hy-cy,steps=(dx<0?-dx:dx)+(dy<0?-dy:dy);
-        for(int k=0;k<=steps&&steps;++k){int xx=cx+dx*k/steps,yy=cy+dy*k/steps;if(xx>=0&&xx<w&&yy>=0&&yy<h)p[(size_t)yy*w+xx]=0xff32b8f5;}}
-      keymap_box(p,w,h,(struct keymap_rect){hx-10,hy-10,20,20},4,0xffa8edff);
-      const char *mark=q->kind==KEYMAP_DPAD?"R":q->kind==KEYMAP_LOOK?"+":q->kind==KEYMAP_SWIPE?">":"E";
-      keymap_text_scaled(p,w,h,hx-keymap_text_width(mark,1)/2,hy-4,mark,0xff172331,1);}
-    for (int y = -31; y <= 31; ++y)
-      for (int x = -31; x <= 31; ++x) {
-        int d = x * x + y * y, px = cx + x, py = cy + y;
-        if (d > 31 * 31 || px < 0 || px >= w || py < 0 || py >= h)
-          continue;
-        uint32_t color = 0;
-        if (d <= 25 * 25)
-          color = chosen ? 0xdd163751 : 0xc0142233;
-        else if (d <= 28 * 28)
-          color = problem?0xffffad99:chosen?0xffa8edff:0xff32b8f5;
-        else if (chosen)
-          color = 0x60305a60;
-        if (color)
-          p[(size_t)py * w + px] = color;
-      }
-    char key[20];
-    int waiting=f->binding_capture&&chosen;
-    const char *label = !q->key&&q->source==KEYMAP_SOURCE_KEY?"No key":keymap_point_label(q, key, sizeof(key));
-    int scale = keymap_text_width(label,2)>44?1:2;
-    if(!waiting)keymap_text_scaled(p, w, h, cx-keymap_text_width(label,scale)/2, cy - 7,
-                       label, 0xfff3faff, scale);
-    const char *caption=keymap_control_name(q);
-    keymap_text_scaled(p,w,h,cx-keymap_text_width(caption,1)/2,cy+12,caption,0xff8cdbff,1);
-    keymap_box(p, w, h, (struct keymap_rect){cx + 14, cy - 36, 24, 24}, 6,
-               0xff5a2a3a);
-    keymap_text_scaled(p, w, h, cx+26-keymap_text_width("X",1)/2, cy-28, "X", 0xffffd9e0, 1);
-    if(waiting){
-      /* The prompt sits on the control that is waiting, not only in a corner. */
-      char prompt[48];
-      if(f->capture_field==KP_BIND||!f->capture_field)snprintf(prompt,sizeof(prompt),"Press a key");
-      else snprintf(prompt,sizeof(prompt),"Press %s",keymap_field_name(q,f->capture_field));
-      int pw=keymap_text_width(prompt,1)+16;
-      struct keymap_rect r={cx-pw/2,cy-11,pw,22};
-      if(r.x<2)r.x=2;
-      if(r.x+pw>w-2)r.x=w-2-pw;
-      keymap_box(p,w,h,r,6,0xff167cbb);
-      keymap_text_scaled(p,w,h,r.x+8,r.y+7,prompt,0xffffffff,1);
-    }
+  /* The tools window always keeps the classic panel; so do small windows. */
+  int big=!f->panel_paint&&keymap_modern(w,h),mode=f->panel_paint?1:f->detached?0:big?2:1;
+  if(!f->panel_paint) {
+    for(int i=0;i<m->count;++i)if(i!=m->selected)keymap_marker_paint(p,w,h,f,i,big);
+    if(m->selected>=0&&m->selected<m->count)keymap_marker_paint(p,w,h,f,m->selected,big);
   }
   /* Ghost of the control about to be placed, under the pointer. */
-  if(!f->panel_paint&&m->placing&&f->pointer_valid&&(f->detached||!keymap_ui_hit(l,f->pointer_x,f->pointer_y))) {
+  int over_chrome=mode==1?keymap_ui_hit(l,f->pointer_x,f->pointer_y):keymap_canvas_hit_at(f,w,h,f->pointer_x,f->pointer_y);
+  if(!f->panel_paint&&m->placing&&f->pointer_valid&&!over_chrome) {
     int cx=f->pointer_x,cy=f->pointer_y;
     for(int y=-28;y<=28;++y)for(int x=-28;x<=28;++x) {
       int d=x*x+y*y,px=cx+x,py=cy+y;
@@ -814,13 +1414,15 @@ static void keymap_editor_paint(uint32_t *p,int w,int h,const struct keymap_over
   int alert=m->error||(f->status[0]&&f->status_error),prompt=f->binding_capture||f->numeric_capture||m->placing;
   uint32_t bar=alert?0xff603443:prompt?0xff174f78:0xee172331,ink=alert?0xffffad99:prompt?0xfff3faff:0xff89d5ff;
   struct keymap_rect wide={8,h-34,w-16,26};
-  if(f->detached&&!f->panel_paint){
+  if(mode==0){
     keymap_ui_button(p,w,h,(struct keymap_rect){12,12,60,26},"Dock",0,1);
     if(prompt||alert||f->status[0]){keymap_box(p,w,h,wide,5,bar);keymap_text_scaled_clipped(p,w,h,w-16,16,h-26,hint,ink,1);}
   } else if(keymap_panel_lifted(f)) {
     keymap_box(p,w,h,wide,5,0xff174f78);
     keymap_text_scaled_clipped(p,w,h,w-16,16,h-26,"Drop the control where the game's button is",0xfff3faff,1);
     return;
+  } else if(mode==2) {
+    keymap_modern_paint(p,w,h,f,hint,bar,ink);
   } else {
     if(!f->panel_hidden){
       keymap_box(p,w,h,l.panel,8,0xfa19232f);
@@ -855,6 +1457,11 @@ static void keymap_editor_paint(uint32_t *p,int w,int h,const struct keymap_over
     keymap_ui_button(p,w,h,l.toggle,f->panel_hidden?"Show":"Hide",0,1);
     /* Too small for any status line: keep prompts and errors readable. */
     if(!l.status.w&&(prompt||alert)){keymap_box(p,w,h,wide,5,bar);keymap_text_scaled_clipped(p,w,h,w-16,16,h-26,hint,ink,1);}
+  }
+  if(big) {
+    keymap_popup_paint(p,w,h,f);
+    if(f->menu_open)keymap_menu_paint(p,w,h,f);
+    if(mode==2&&f->help_open)keymap_help_paint(p,w,h,f);
   }
   if(f->confirm_discard){
     struct keymap_confirm c=keymap_confirm_layout(w,h);

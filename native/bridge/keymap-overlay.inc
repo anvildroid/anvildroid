@@ -48,6 +48,15 @@ struct keymap_overlay {
   char notice[72];
   int notice_ticks;
   unsigned mouse_seen;
+  /* Redesigned chrome: settings popup beside the selected control, the
+   * right-click palette and where it was opened, the docked palette strip,
+   * the shortcut sheet, and two drags that end in a new control. */
+  int popup_open, popup_more, popup_scroll, menu_open, menu_x, menu_y;
+  int strip_open, help_open, palette_drag, clone_drag;
+  /* Mouse camera currently holds the pointer: show which key frees it. */
+  int lock_hint;
+  /* Name of the scheme being edited, for the top bar; empty when unknown. */
+  char scheme[49];
 };
 static unsigned long keymap_token;
 static struct keymap_overlay *keymap_paint_context;
@@ -62,6 +71,7 @@ static int map_mouse_latched[5];
 static int keymap_scheme_lock(const char *);
 static void keymap_scheme_unlock(void);
 static int keymap_panel_header(const struct keymap_overlay *);
+static int keymap_capture_locked(struct object *);
 static int keymap_number(const char *value, int limit) {
   if (!*value)
     return -1;
@@ -210,6 +220,60 @@ static int keymap_save(int dir, const char *pkg, const char *runtime,
   if (!ok)
     unlinkat(dir, temp, 0);
   return ok;
+}
+/* The Game Controls library keeps scheme names in a compact JSON sidecar next
+ * to the profile. Only the selected scheme's name is read, as printable
+ * ASCII; no sidecar means the single "Default" scheme, and anything
+ * unexpected leaves the name empty rather than guessing.
+ * Hook for an in-game scheme switch: the same sidecar lists every scheme. */
+static void keymap_scheme_name(int dir, const char *pkg, char *out, int size) {
+  char file[256], needle[80], id[40];
+  out[0] = 0;
+  snprintf(file, sizeof(file), ".schemes-%s", pkg);
+  int fd = openat(dir, file, PROFILE_NOFOLLOW | PROFILE_CLOEXEC | PROFILE_NONBLOCK);
+  if (fd < 0) {
+    if (PROFILE_ERRNO == 2) snprintf(out, (size_t)size, "Default");
+    return;
+  }
+  const long limit = 512 * 1024;
+  char *data = calloc(1, (size_t)limit + 1);
+  long used = 0, n = 0;
+  while (data && used < limit && (n = read(fd, data + used, (unsigned long)(limit - used))) > 0) used += n;
+  close(fd);
+  if (!data || n < 0 || used <= 0 || used >= limit) { free(data); return; }
+  for (long i = 0; i < used; ++i) if (!data[i]) data[i] = ' ';
+  const char *at = strstr(data, "\"selected\":\"");
+  int length = 0;
+  if (at) for (at += 12; at[length] && at[length] != '"' && length < (int)sizeof(id) - 1; ++length) {
+    char c = at[length];
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) { length = 0; break; }
+    id[length] = c;
+  }
+  if (!at || !length || at[length] != '"') { free(data); return; }
+  id[length] = 0;
+  snprintf(needle, sizeof(needle), "{\"id\":\"%s\",\"name\":\"", id);
+  at = strstr(data, needle);
+  if (at) {
+    int count = 0;
+    for (at += strlen(needle); *at && *at != '"' && count < size - 1; ++at) {
+      char c = *at;
+      if (c == '\\') {
+        c = *++at;
+        if (c == 'u') { /* \uXXXX: keep printable ASCII, mark the rest */
+          int code = 0, digits = 0;
+          for (; digits < 4 && at[1]; ++digits) {
+            char hex = *++at;
+            code = code * 16 + (hex >= '0' && hex <= '9' ? hex - '0' : hex >= 'a' && hex <= 'f' ? hex - 'a' + 10 : hex >= 'A' && hex <= 'F' ? hex - 'A' + 10 : 0);
+          }
+          c = code >= 32 && code <= 126 ? (char)code : '?';
+        } else if (c != '"' && c != '\\' && c != '/') c = '?';
+        if (!*at) break;
+      }
+      out[count++] = c >= 32 && c <= 126 ? c : '?';
+    }
+    out[*at == '"' || count == size - 1 ? count : 0] = 0; /* a long name is cut */
+  }
+  free(data);
 }
 static void keymap_reply(const char *nonce, const char *status) {
   if (!*nonce)
@@ -437,6 +501,7 @@ static void keymap_overlay_sync(struct object *s, int x, int y, int w, int h) {
     /* A release after a geometry change belongs to the old layout. It cannot
      * finish a drag or activate Save/Delete at a newly positioned hit target. */
     f->dragging=0;f->deferred_binding=0;f->empty_press=0;
+    f->palette_drag=0;f->clone_drag=0;f->menu_open=0;
     for(struct object *o=objects;o;o=o->next)
       if(o->overlay_focus==s)o->overlay_pressed=0;
     scrcpy_mapping_cancel();
@@ -538,10 +603,22 @@ static void keymap_overlay_motion(struct object *pointer) {
   if(on_panel)return;
   if(f->testing)return;
   if(f->model.selected<0||f->model.selected>=f->model.count)f->dragging=0;
-  struct keymap_layout l=f->detached?(struct keymap_layout){0}:keymap_layout(f->piece.width,f->piece.height,f->panel_hidden);
-  /* Once a drag is under way the panel no longer blocks it (it is lifted). */
+  /* Dragging a palette cell off the strip arms that tool; letting go over
+   * the game then places it. Starters add at once and are not dragged. */
+  int cell=pointer->overlay_pressed-40;
+  if(!f->palette_drag&&!f->dragging&&keymap_canvas_mode(f)==2&&f->strip_open&&cell>=0&&cell<KEYMAP_PALETTE_ALL) {
+    int dx=pointer->csd_x-f->press_x,dy=pointer->csd_y-f->press_y,tool=keymap_palette_all[cell];
+    if((dx>6||dx< -6||dy>6||dy< -6)&&tool!=KT_FPS&&tool!=KT_WASD_TAP) {
+      keymap_editor_choose_kind(f,tool);
+      if(f->model.placing)f->palette_drag=1;else pointer->overlay_pressed=0;
+      f->dirty=1;keymap_wake();
+    }
+  }
+  /* Once a drag is under way the panel no longer blocks it (it is lifted).
+   * The redesign's chrome never blocks one: the press was on a control, and
+   * its popup and the strip step aside as soon as the control moves. */
   if (f->dragging && !f->save_pending &&
-      (f->drag_moved||!keymap_ui_hit(l,pointer->csd_x,pointer->csd_y))) {
+      (f->drag_moved||f->clone_drag||keymap_canvas_mode(f)!=1||!keymap_chrome_hit(f,pointer->csd_x,pointer->csd_y))) {
     int pdx=pointer->csd_x-f->press_x,pdy=pointer->csd_y-f->press_y;
     if(!f->drag_moved&&pdx<=3&&pdx>= -3&&pdy<=3&&pdy>= -3)return;
     if(f->binding_capture){
@@ -552,7 +629,10 @@ static void keymap_overlay_motion(struct object *pointer) {
     int nx=keymap_normalize(pointer->csd_x,f->piece.width),ny=keymap_normalize(pointer->csd_y,f->piece.height);
     if(f->dragging==2){q->ex=nx;q->ey=ny;}
     else if(f->dragging==3){int cx=(int)((int64_t)q->nx*(f->piece.width-1)/65535),d=pointer->csd_x-cx;
+      int cy=(int)((int64_t)q->ny*(f->piece.height-1)/65535),e=pointer->csd_y-cy;
       if(d<0)d=-d;
+      if(e<0)e=-e;
+      if(e>d)d=e; /* any of the four square handles */
       q->radius=(int)((int64_t)d*65535/(f->piece.width<f->piece.height?f->piece.width:f->piece.height));
       if(q->radius<256)q->radius=256;
       if(q->radius>32767)q->radius=32767;}
@@ -572,7 +652,7 @@ static void keymap_overlay_motion(struct object *pointer) {
 static int keymap_overlay_axis(struct object *pointer,uint32_t axis,int32_t value) {
   struct keymap_overlay *f=pointer->overlay_focus?pointer->overlay_focus->overlay:0;
   if(!f||f->testing)return 0;
-  if(axis==0&&value){keymap_editor_scroll(f,value>0?1:-1);f->dirty=1;keymap_wake();}
+  if(axis==0&&value){keymap_editor_scroll_at(f,value>0?1:-1,keymap_panel_owner(pointer->pointer_surface)!=0);f->dirty=1;keymap_wake();}
   return 1;
 }
 static void keymap_overlay_pointer_cancel(struct object *pointer) {
@@ -581,6 +661,8 @@ static void keymap_overlay_pointer_cancel(struct object *pointer) {
     pointer->overlay_focus->overlay->deferred_binding = 0;
     pointer->overlay_focus->overlay->pointer_valid = 0;
     pointer->overlay_focus->overlay->empty_press = 0;
+    pointer->overlay_focus->overlay->palette_drag = 0;
+    pointer->overlay_focus->overlay->clone_drag = 0;
   }
   pointer->overlay_pressed = 0;
 }
@@ -588,6 +670,7 @@ static void keymap_editor_testing(struct keymap_overlay *f,int testing) {
   scrcpy_mapping_cancel();
   if(testing)for(struct object *o=objects;o;o=o->next)if(o->overlay==f)o->keymap_auto_paused=0;
   f->testing=testing;f->binding_capture=0;f->numeric_capture=0;f->type_open=0;f->dragging=0;
+  f->popup_open=0;f->menu_open=0;f->help_open=0;f->palette_drag=0;f->clone_drag=0;
   f->model.placing=0;keymap_status_clear(f);
   f->dirty=1;keymap_wake();
 }
@@ -602,7 +685,7 @@ static void keymap_editor_clone(struct keymap_overlay *f) {
   if(q.kind==KEYMAP_DPAD&&!keymap_editor_free_directions(m,m->count)){
     m->error=1;keymap_status(f,1,"No free direction keys left for another Joystick");return;
   }
-  if(q.kind==KEYMAP_DPAD)keymap_status(f,0,"Joystick copied with spare keys; change them in the panel.");
+  if(q.kind==KEYMAP_DPAD)keymap_status(f,0,"Joystick copied with spare keys; change them in its settings.");
   m->selected=m->count++;m->dirty=1;m->error=keymap_valid(m,0)?0:1;
   f->capture_field=KP_BIND;f->binding_capture=q.kind!=KEYMAP_DPAD;f->inspector_scroll=0;
   keymap_history_commit(f);
@@ -615,7 +698,29 @@ static void keymap_editor_request_close(struct object *s,struct keymap_overlay *
   if(f->save_pending||f->close_pending)return;
   if(!keymap_editor_dirty(f)){keymap_editor_close(s,f);return;}
   f->confirm_discard=1;f->binding_capture=0;f->numeric_capture=0;f->type_open=0;
+  f->menu_open=0;f->help_open=0;f->palette_drag=0;f->clone_drag=0;
   f->model.placing=0;f->dragging=0;f->deferred_binding=0;
+}
+/* A freshly placed control asks for its key, unless it came with one. */
+static void keymap_editor_wait_key(struct keymap_overlay *f) {
+  struct keymap_model *m=&f->model;
+  if(m->selected<0||m->selected>=m->count)return;
+  const struct keymap_point *q=&m->points[m->selected];
+  if(q->kind!=KEYMAP_DPAD&&q->source==KEYMAP_SOURCE_KEY&&
+     !(q->kind==KEYMAP_LOOK&&q->activation==KEYMAP_CAMERA_AUTO)){f->binding_capture=1;f->capture_field=KP_BIND;}
+}
+/* Right-click palette: the chosen control lands on the spot that was clicked. */
+static void keymap_editor_menu_pick(struct keymap_overlay *f,int tool) {
+  int x=f->menu_x,y=f->menu_y;
+  f->menu_open=0;f->popup_open=0;
+  if(tool==KT_FPS){f->binding_capture=0;f->model.placing=0;f->model.error=0;keymap_editor_fps(f,x,y);return;}
+  keymap_editor_choose_kind(f,tool);
+  if(!f->model.placing)return; /* refused by name, or a starter that placed itself */
+  if(keymap_editor_place(f,x,y))keymap_editor_wait_key(f);
+}
+static int keymap_ctrl_held(struct object *s) {
+  for(struct object *o=objects;o;o=o->next)if(o->keyboard_focus==s&&(o->keyboard_mods&4))return 1;
+  return 0;
 }
 static void keymap_overlay_button(struct object *pointer,uint32_t button,uint32_t state) {
   struct object *s=pointer->overlay_focus;if(!s||!s->overlay)return;
@@ -641,11 +746,14 @@ static void keymap_overlay_button(struct object *pointer,uint32_t button,uint32_
   }
   if(state){keymap_status_clear(f);if(m->error)m->error=keymap_valid(m,0)?0:1;}
   if(!panel){f->pointer_valid=1;f->pointer_x=x;f->pointer_y=y;}
-  struct keymap_layout l=f->detached&&!panel?(struct keymap_layout){0}:keymap_layout(width,height,f->panel_hidden);
+  /* The tools window and small windows keep the classic panel; everything
+   * else is the redesign (or, with detached tools, the bare canvas). */
+  int classic=panel||keymap_canvas_mode(f)==1,overlays=!panel&&keymap_modern(f->piece.width,f->piece.height);
+  struct keymap_layout l=classic?keymap_layout(width,height,f->panel_hidden):(struct keymap_layout){0};
   /* Toolbar actions remain usable while a capture prompt is open. The event
    * that opens capture is a release. A left press on a marker stays a drag
    * candidate until release; only a click without movement binds Mouse1. */
-  int hit=f->detached&&!panel?(keymap_contains((struct keymap_rect){12,12,60,26},x,y)?17:0):
+  int hit=!classic?keymap_canvas_hit_at(f,width,height,x,y):
     f->type_open?keymap_type_hit(f,x,y):keymap_ui_hit(l,x,y);
   if(!hit&&!panel)hit=keymap_point_hit(m,f->piece.width,f->piece.height,x,y);
   if(f->binding_capture&&state&&button>=272&&button<=276&&
@@ -656,6 +764,15 @@ static void keymap_overlay_button(struct object *pointer,uint32_t button,uint32_
     }
     f->dirty=1;keymap_wake();return;
   }
+  if(button==273&&state&&overlays) {
+    /* Right-click: the palette on an empty spot, settings on a control. */
+    f->numeric_capture=0;
+    if(f->menu_open||f->help_open){f->menu_open=0;f->help_open=0;}
+    else if(m->placing){m->placing=0;keymap_status(f,0,"Placement cancelled");}
+    else if(!hit){f->menu_open=1;f->menu_x=x;f->menu_y=y;f->popup_open=0;m->selected=-1;}
+    else if(hit>=100&&hit<900){m->selected=hit%100;f->popup_open=1;f->popup_more=0;f->popup_scroll=0;}
+    f->dirty=1;keymap_wake();return;
+  }
   if(button!=272)return;
   if(state){
     f->deferred_binding=f->binding_capture&&hit>=200&&hit<700&&hit%100==m->selected;
@@ -663,25 +780,38 @@ static void keymap_overlay_button(struct object *pointer,uint32_t button,uint32_
     if(f->numeric_capture&&hit==2){keymap_numeric_apply(f);if(f->numeric_capture){f->dirty=1;keymap_wake();return;}}
     else if(hit==1||hit==3||hit==5||hit>=100)f->numeric_capture=0;
     pointer->overlay_pressed=hit;f->press_x=x;f->press_y=y;f->drag_moved=0;f->empty_press=0;
+    f->palette_drag=0;f->clone_drag=0;
     keymap_history_init(f);
+    if(f->menu_open||f->help_open)return; /* these two answer on release */
     if(hit==0&&m->placing&&!panel){
       if(keymap_editor_place(f,x,y))f->placement_release=1;
       f->inspector_scroll=0;f->dirty=1;keymap_wake();
     }else if(hit>=200&&hit<800){
+      if(m->selected!=hit%100){f->popup_more=0;f->popup_scroll=0;}
       m->selected=hit%100;f->inspector_scroll=0;
       f->dragging=hit>=700?5:hit>=600?1:hit>=500?4:hit>=400?3:hit>=300?2:1;
+      if(f->dragging==1&&keymap_ctrl_held(s)&&keymap_editor_can_clone(f)) {
+        /* Ctrl + drag carries a copy away and leaves the original in place. */
+        int before=m->count;keymap_editor_clone(f);
+        if(m->count>before){f->clone_drag=1;f->binding_capture=0;f->deferred_binding=0;f->popup_open=0;}
+      }
       f->dirty=1;keymap_wake();
-    }else if(!hit&&!panel){m->selected=-1;f->binding_capture=0;f->empty_press=1;f->dirty=1;keymap_wake();}
+    }else if(!hit&&!panel){m->selected=-1;f->binding_capture=0;f->popup_open=0;f->empty_press=1;f->dirty=1;keymap_wake();}
     return;
   }
-  int dragged=f->drag_moved,deferred=f->deferred_binding,empty=f->empty_press;
-  f->dragging=0;f->deferred_binding=0;f->empty_press=0;
-  if(deferred&&f->binding_capture&&!dragged&&hit==pointer->overlay_pressed){
+  int dragged=f->drag_moved,deferred=f->deferred_binding,empty=f->empty_press,carried=f->palette_drag,copied=f->clone_drag;
+  f->dragging=0;f->deferred_binding=0;f->empty_press=0;f->palette_drag=0;f->clone_drag=0;
+  if(carried){
+    /* Dropped on the game: place it there. Dropped on the chrome: the tool
+     * stays armed and the next click places it. */
+    if(m->placing&&!panel&&!hit&&keymap_editor_place(f,x,y))keymap_editor_wait_key(f);
+  }else if(copied){
+    keymap_editor_wait_key(f);
+  }else if(deferred&&f->binding_capture&&!dragged&&hit==pointer->overlay_pressed){
     if(keymap_editor_assign(f,KEYMAP_SOURCE_MOUSE,272))f->binding_capture=0;
   }else if(f->placement_release){
     f->placement_release=0;
-    if(m->selected>=0&&m->points[m->selected].kind!=KEYMAP_DPAD&&m->points[m->selected].source==KEYMAP_SOURCE_KEY&&
-       !(m->points[m->selected].kind==KEYMAP_LOOK&&m->points[m->selected].activation==KEYMAP_CAMERA_AUTO)){f->binding_capture=1;f->capture_field=KP_BIND;}
+    keymap_editor_wait_key(f);
   }else if(empty&&!hit&&!panel){
     /* Double-click on the game: a Tap right there, already waiting for a key. */
     long now=map_monotonic_ms();int dx=x-f->empty_click_x,dy=y-f->empty_click_y;
@@ -692,8 +822,28 @@ static void keymap_overlay_button(struct object *pointer,uint32_t button,uint32_
     }else{f->empty_click_ms=now?now:1;f->empty_click_x=x;f->empty_click_y=y;}
   }else if(hit&&hit==pointer->overlay_pressed&&!dragged){
     if(hit==-2)f->type_open=0;
+    else if(hit==57)f->help_open=0;
+    else if(hit==79)f->menu_open=0;
+    else if(hit>=80&&hit<80+KEYMAP_PALETTE_ALL)keymap_editor_menu_pick(f,keymap_palette_all[hit-80]);
+    else if(hit==60)f->popup_open=0;
+    else if(hit>=61&&hit<77){
+      struct keymap_popup u=keymap_popup_layout(f,width,height);
+      if(hit-61<u.rows){
+        int field=u.fields[hit-61+u.scroll];
+        if(field==KP_MORE){f->popup_more=!f->popup_more;f->popup_scroll=0;f->numeric_capture=0;}
+        else if(field==KP_CLONE){f->popup_open=0;keymap_editor_clone(f);}
+        else if(keymap_field_enabled(f,field))keymap_field_action(f,field,keymap_popup_delta(u.row[hit-61],field,x));
+      }
+    }
+    else if(hit==36){f->help_open=!f->help_open;f->menu_open=0;}
+    else if(hit==37)keymap_editor_explain(f);
+    else if(hit==38){f->strip_open=!f->strip_open;f->palette_scroll=0;f->popup_open=0;if(!f->strip_open)m->placing=0;}
+    else if(!classic&&hit>=40&&hit<40+KEYMAP_PALETTE_ALL){f->popup_open=0;keymap_editor_choose_kind(f,keymap_palette_all[hit-40]);}
     else if(hit>=40&&hit<40+keymap_palette_count(f))keymap_editor_choose_kind(f,keymap_palette_tool(f,hit-40));
     else if(hit>=20&&hit<36){struct keymap_rect r=l.properties[hit-20];keymap_property_action(f,hit-20,x<r.x+32?-1:x>=r.x+r.w-32?1:0);}
+    else if(hit>=800&&hit<800+KEYMAP_POINTS){
+      m->selected=hit-800;f->popup_open=!f->popup_open;f->popup_more=0;f->popup_scroll=0;f->binding_capture=0;f->numeric_capture=0;
+    }
     else if(hit>=600&&hit<600+KEYMAP_POINTS){
       if(m->points[m->selected].kind!=KEYMAP_DPAD&&m->points[m->selected].source!=KEYMAP_SOURCE_POINTER){f->binding_capture=1;f->capture_field=KP_BIND;}
     }else if(hit>=200&&hit<300){
@@ -707,16 +857,17 @@ static void keymap_overlay_button(struct object *pointer,uint32_t button,uint32_
       else keymap_editor_testing(f,1);
     }else if(hit==3||(hit>=100&&hit<100+KEYMAP_POINTS)){
       if(hit>=100)m->selected=hit-100;
-      keymap_remove(m);f->binding_capture=0;f->inspector_scroll=0;
+      keymap_remove(m);f->binding_capture=0;f->inspector_scroll=0;f->popup_open=0;
     }else if(hit==5)keymap_editor_request_close(s,f);
     else if(hit==6)f->panel_hidden=!f->panel_hidden;
     else if(hit==9||hit==10)keymap_toggle(s,hit==10);
     else if(hit==11||hit==12)keymap_history_step(f,hit==11?-1:1);
     else if(hit==13)keymap_editor_clone(f);
-    else if(hit==15||hit==16)keymap_editor_scroll(f,hit==15?-1:1);
+    else if(hit==15||hit==16)keymap_editor_scroll_at(f,hit==15?-1:1,panel);
     else if(hit==17){
       if(f->detached)f->panel.dock_pending=1;
       else if(!keymap_panel_create(s)){m->error=2;keymap_status(f,1,"Could not open a separate tools window here");}
+      else{f->strip_open=0;f->help_open=0;}
     }
   }
   keymap_history_commit(f);pointer->overlay_pressed=0;f->dirty=1;keymap_wake();
@@ -994,6 +1145,10 @@ static void keymap_key(void *data, struct proxy *p, uint32_t serial,
         if(!f->numeric_digits)f->numeric_value=0;
         f->numeric_value=f->numeric_value*10+digit;f->numeric_digits++;
       }
+    } else if(f->help_open) {
+      f->help_open=0; /* any key puts the shortcut sheet away */
+    } else if(f->menu_open) {
+      if(key==1)f->menu_open=0;
     } else if(f->type_open) {
       if(key==1)f->type_open=0;
     } else if(f->binding_capture&&key==111&&f->capture_field!=KP_BIND){
@@ -1005,12 +1160,16 @@ static void keymap_key(void *data, struct proxy *p, uint32_t serial,
     } else if (key == 1 && f->model.placing) {
       /* Esc backs out of the placement only; the draft stays open. */
       f->model.placing=0;keymap_status(f,0,"Placement cancelled");
+    } else if (key == 1 && f->popup_open && f->model.selected >= 0) {
+      f->popup_open=0;
+    } else if((o->keyboard_mods&4)&&(key==44||key==21)) {
+      keymap_history_step(f,key==44?-1:1); /* Ctrl+Z, Ctrl+Y */
     } else if(key==104||key==109) {
       keymap_editor_scroll(f,key==104?-1:1);
     } else if(key==14) {
       keymap_history_step(f,-1);
     } else if(key==111) {
-      keymap_history_init(f);keymap_remove(&f->model);keymap_history_commit(f);
+      keymap_history_init(f);keymap_remove(&f->model);keymap_history_commit(f);f->popup_open=0;
     } else if (key == 1) {
       keymap_editor_request_close(o->keyboard_focus,f);
     } else if (key==64 && f->model.selected>=0) { /* F6 cycles functional control presets. */
@@ -1231,6 +1390,11 @@ static void keymap_hints_poll(const char *runtime) {
   scrcpy_mapping_tick();
   unsigned mouse=0;
   for(int i=0;i<5;++i)if(map_mouse_latched[i])mouse|=1u<<i;
+  for(struct object *s=objects;s;s=s->next) {
+    /* The release-key hint follows the compositor's lock, in play and in Try. */
+    struct keymap_overlay *layers[]={s->hints,s->overlay};int locked=keymap_capture_locked(s);
+    for(int i=0;i<2;++i)if(layers[i]&&layers[i]->lock_hint!=locked){layers[i]->lock_hint=locked;layers[i]->dirty=1;keymap_wake();}
+  }
   for(struct object *s=objects;s;s=s->next)if(s->hints) {
     struct keymap_overlay *f=s->hints;
     /* Mouse bindings are dispatched by the mapper; mirror its latches into
@@ -1508,6 +1672,9 @@ static void keymap_io_poll(void) {
                    PROFILE_DIRECTORY | PROFILE_NOFOLLOW | PROFILE_CLOEXEC);
     int marker_ok=keymap_marker_begin(generation,pkg);
     int valid = marker_ok&&dir >= 0 ? keymap_load(dir, pkg, runtime, &model) : -1;
+    char scheme[49] = "";
+    if (valid >= 0)
+      keymap_scheme_name(dir, pkg, scheme, sizeof(scheme));
     if (dir >= 0)
       close(dir);
     pthread_mutex_lock(mutex);
@@ -1561,6 +1728,7 @@ static void keymap_io_poll(void) {
         f->model.selected = -1;
         f->task = task;
         snprintf(f->package, sizeof(f->package), "%s", pkg);
+        snprintf(f->scheme, sizeof(f->scheme), "%s", scheme);
         f->token = ++keymap_token;
         keymap_hints_clear(target);
         f->dirty = 1;

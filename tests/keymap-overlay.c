@@ -41,17 +41,26 @@ int main(void){
   assert(keyboard.keyboard_focus==&s&&!keyboard.keyboard_leave_pending);
   keymap_key(&keyboard,0,5,5,31,1);
   assert(!s.overlay->model.points[0].key); /* Existing selection needs explicit rebind. */
-  struct keymap_layout binding_layout=keymap_layout(800,600,0);
-  pointer.csd_x=binding_layout.properties[0].x+2;pointer.csd_y=binding_layout.properties[0].y+2;
+  /* Real events: the gear opens the settings popup, its Key row rebinds. */
+  struct keymap_rect gear=keymap_affordance(800,600,200,200,1);
+  pointer.csd_x=gear.x+12;pointer.csd_y=gear.y+12;
+  csd_pointer_button(&pointer,0,5,5,272,1);csd_pointer_button(&pointer,0,5,5,272,0);
+  assert(s.overlay->popup_open);
+  struct keymap_popup popup=keymap_popup_layout(s.overlay,800,600);
+  assert(popup.rows&&popup.fields[0]==KP_BIND);
+  pointer.csd_x=popup.row[0].x+popup.row[0].w-50;pointer.csd_y=popup.row[0].y+5;
   csd_pointer_button(&pointer,0,5,5,272,1);csd_pointer_button(&pointer,0,5,5,272,0);
   assert(s.overlay->binding_capture==1);
   keymap_key(&keyboard,0,5,5,30,1);
   assert(s.overlay->model.points[0].key==30&&!s.overlay->binding_capture&&!forwarded);
   /* Real authoring events: Add, place, key without a separate Key... click. */
-  pointer.csd_x=binding_layout.add.x+2;pointer.csd_y=binding_layout.add.y+2;
+  struct keymap_rect add=keymap_strip_layout(s.overlay,800,600).tab;
+  pointer.csd_x=add.x+2;pointer.csd_y=add.y+2;
   csd_pointer_button(&pointer,0,5,5,272,1);csd_pointer_button(&pointer,0,5,5,272,0);
-  assert(s.overlay->type_open);
-  struct keymap_rect basic=keymap_type_rect(s.overlay,KEYMAP_BASIC);
+  assert(s.overlay->strip_open&&!s.overlay->popup_open);
+  struct keymap_strip strip=keymap_strip_layout(s.overlay,800,600);
+  struct keymap_rect basic=keymap_strip_cell(&strip,0);
+  assert(keymap_palette_all[0]==KEYMAP_BASIC&&basic.w);
   pointer.csd_x=basic.x+2;pointer.csd_y=basic.y+2;
   csd_pointer_button(&pointer,0,5,5,272,1);csd_pointer_button(&pointer,0,5,5,272,0);
   pointer.csd_x=300;pointer.csd_y=350;
@@ -60,11 +69,19 @@ int main(void){
   keymap_key(&keyboard,0,5,5,44,1);keymap_key(&keyboard,0,5,5,44,0);
   assert(s.overlay->model.points[1].key==44&&!s.overlay->binding_capture&&!forwarded);
   keymap_remove(&s.overlay->model);s.overlay->model.selected=0;
-  pointer.csd_x=binding_layout.add.x+2;pointer.csd_y=binding_layout.add.y+2;
+  /* Esc puts an armed tool down; it does not leave the editor. */
+  pointer.csd_x=basic.x+2;pointer.csd_y=basic.y+2;
   csd_pointer_button(&pointer,0,5,5,272,1);csd_pointer_button(&pointer,0,5,5,272,0);
-  assert(s.overlay->type_open);
+  assert(s.overlay->model.placing);
   keymap_key(&keyboard,0,5,5,1,1);keymap_key(&keyboard,0,5,5,1,0);
-  assert(!s.overlay->type_open&&!s.overlay->close_pending&&!forwarded);
+  assert(!s.overlay->model.placing&&!s.overlay->close_pending&&!forwarded);
+  /* A real right-click on the game opens the palette there; Esc closes it. */
+  pointer.csd_x=500;pointer.csd_y=450;
+  csd_pointer_button(&pointer,0,5,5,273,1);csd_pointer_button(&pointer,0,5,5,273,0);
+  assert(s.overlay->menu_open&&s.overlay->menu_x==500&&s.overlay->menu_y==450&&!forwarded);
+  keymap_key(&keyboard,0,5,5,1,1);keymap_key(&keyboard,0,5,5,1,0);
+  assert(!s.overlay->menu_open&&!s.overlay->close_pending&&!forwarded);
+  assert(s.overlay->model.selected==-1);s.overlay->model.selected=0; /* an empty spot deselects */
   pointer.csd_x=pointer.csd_y=200;
   keymap_key(&keyboard,0,5,5,64,1); /* author WASD */
   assert(s.overlay->model.points[0].kind==KEYMAP_DPAD&&s.overlay->model.points[0].key==17);
@@ -77,7 +94,7 @@ int main(void){
   s.overlay->model.points[0].kind=KEYMAP_MACRO;
   keymap_key(&keyboard,0,5,5,67,1);assert(s.overlay->model.points[0].repeats==4);
   assert(keymap_valid(&s.overlay->model,1)&&!forwarded);
-  csd_pointer_motion(&pointer,0,5,(binding_layout.cancel.x+2)*256,(binding_layout.cancel.y+2)*256);
+  csd_pointer_motion(&pointer,0,5,(keymap_bar_layout(s.overlay,800).cancel.x+2)*256,(keymap_bar_layout(s.overlay,800).cancel.y+2)*256);
   csd_pointer_button(&pointer,0,6,5,0x110,1);csd_pointer_button(&pointer,0,7,5,0x110,0);
   /* A changed draft asks before it is thrown away; nothing reaches Android. */
   assert(s.overlay&&s.overlay->confirm_discard&&!s.overlay->close_pending&&!forwarded);

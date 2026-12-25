@@ -156,6 +156,32 @@ int main(void) {
   if(canvas.hints){assert(canvas.hints->close_pending);keymap_overlay_sync(&canvas,0,0,1000,600);}
   assert(!canvas.hints);
   objects=0;
+  /* The editor's title names the selected scheme from the controller's
+   * sidecar; no sidecar is the one default scheme. */
+  {
+    char name[49];int names=open("keymaps",PROFILE_DIRECTORY|PROFILE_NOFOLLOW|PROFILE_CLOEXEC);assert(names>=0);
+    keymap_scheme_name(names,"org.test.app",name,sizeof(name));assert(!strcmp(name,"Default"));
+    static const char *cases[][2]={
+      {"{\"version\":1,\"runtime\":\"r-test\",\"package\":\"org.test.app\",\"selected\":\"s-2\",\"schemes\":[{\"id\":\"default\",\"name\":\"Default\",\"profile\":\"\",\"reference\":null},{\"id\":\"s-2\",\"name\":\"Ranked \\\"solo\\\"\",\"profile\":\"\",\"reference\":null}]}","Ranked \"solo\""},
+      {"{\"selected\":\"default\",\"schemes\":[{\"id\":\"default\",\"name\":\"Tr\\u1eadn \\u0041\",\"profile\":\"\"}]}","Tr?n A"}, /* one font, ASCII only */
+      {"{\"selected\":\"gone\",\"schemes\":[{\"id\":\"default\",\"name\":\"Default\"}]}",""},
+      {"{\"selected\":\"BAD ID\",\"schemes\":[]}",""},
+      {"not json",""},
+      {"{\"selected\":\"default\",\"schemes\":[{\"id\":\"default\",\"name\":\"cut off",""}};
+    for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);++i){
+      int fd=open("keymaps/.schemes-org.test.app",1|01000|PROFILE_CREAT|PROFILE_NOFOLLOW|PROFILE_CLOEXEC,0600);assert(fd>=0);
+      assert(write(fd,cases[i][0],strlen(cases[i][0]))==(long)strlen(cases[i][0]));close(fd);
+      memset(name,'x',sizeof(name));keymap_scheme_name(names,"org.test.app",name,sizeof(name));
+      assert(!strcmp(name,cases[i][1]));
+    }
+    /* A long name is cut to what the title can hold, never overrun. */
+    int fd=open("keymaps/.schemes-org.test.app",1|01000|PROFILE_NOFOLLOW|PROFILE_CLOEXEC);assert(fd>=0);
+    char big[256];int length=snprintf(big,sizeof(big),"{\"selected\":\"default\",\"schemes\":[{\"id\":\"default\",\"name\":\"%0100d\"}]}",7);
+    assert(write(fd,big,(unsigned long)length)==length);close(fd);
+    keymap_scheme_name(names,"org.test.app",name,sizeof(name));assert(strlen(name)==sizeof(name)-1);
+    for(const char *c=name;*c;++c)assert(*c>=32&&*c<=126);
+    close(names);assert(!unlinkat(-100,"keymaps/.schemes-org.test.app",0));
+  }
   assert(!unlinkat(-100,"keymaps/org.test.app",0));assert(!rmdir("keymaps"));
   keymap_io_poll();
   assert(!unlinkat(-100,"keymap-scheme-protocol",0));
