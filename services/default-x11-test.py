@@ -263,6 +263,7 @@ class OverlayRefreshTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(b'old')
             assets[relative] = source
         assets['vendor/framework/anvildroid-shutdown.jar'] = source
+        assets['vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk'] = source
         init = runtime.work / 'overlay/system/etc/init/init.waydroid.rc'
         init.parent.mkdir(parents=True); init.write_text('fixture')
         overlay = runtime.work / 'overlay'; overlay.chmod(mode)
@@ -302,7 +303,8 @@ class OverlayRefreshTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(keyboard.stat().st_mode), 0o644)
         # An overlay of an older release also gets the task service's current
         # groups and the helper that closes a window on Android 16 and later.
-        for relative in ('vendor/etc/init/anvildroid-tasks.rc', 'vendor/framework/anvildroid-shutdown.jar'):
+        for relative in ('vendor/etc/init/anvildroid-tasks.rc', 'vendor/framework/anvildroid-shutdown.jar',
+                         'vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk'):
             self.assertEqual((overlay / relative).read_bytes(), b'new')
 
     def test_world_writable_overlay_stays_rejected(self):

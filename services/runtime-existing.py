@@ -42,6 +42,9 @@ DESKTOP_ASSETS = {
     'vendor/etc/init/anvildroid-tasks.rc': ASSETS / 'provision/anvildroid-tasks.rc',
     'vendor/bin/anvildroid-tasks.sh': ASSETS / 'provision/anvildroid-tasks.sh',
     'vendor/framework/anvildroid-shutdown.jar': ASSETS / 'anvildroid-shutdown.jar',
+    # With Android's desktop organizer off (AnvilDroidCaption), Android 16 and
+    # later still draw a freeform caption that drags the task: reduce it to 1 px.
+    'vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk': ASSETS / 'provision/vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk',
     'vendor/overlay/AnvilDroidCaption/AnvilDroidCaption.apk': ASSETS / 'provision/vendor/overlay/AnvilDroidCaption/AnvilDroidCaption.apk',
 }
 KEYMAP_ASSETS = {
@@ -218,7 +221,8 @@ class ExistingRuntime:
         init_relative = 'system/etc/init/init.waydroid.rc'
         for relative in ('vendor/lib64/libanvildroid-window.so', 'vendor/bin/anvildroid-apps.sh',
                          'vendor/bin/anvildroid-tasks.sh', 'vendor/etc/init/anvildroid-tasks.rc',
-                         'vendor/framework/anvildroid-shutdown.jar', init_relative, *KEYMAP_ASSETS, *IME_ASSETS):
+                         'vendor/framework/anvildroid-shutdown.jar',
+                         'vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk', init_relative, *KEYMAP_ASSETS, *IME_ASSETS):
             source = (self.work / 'overlay' / init_relative if relative == init_relative else (DESKTOP_ASSETS | KEYMAP_ASSETS | IME_ASSETS)[relative])
             for path in (() if relative == init_relative else (source, *source.parents)):
                 info = path.lstat()
@@ -257,7 +261,8 @@ class ExistingRuntime:
                 except FileNotFoundError:
                     # Assets added after Desktop was enabled arrive on the next start.
                     if (relative not in KEYMAP_ASSETS and relative not in IME_ASSETS
-                            and relative != 'vendor/framework/anvildroid-shutdown.jar'): raise
+                            and relative not in ('vendor/framework/anvildroid-shutdown.jar',
+                                                 'vendor/overlay/AnvilDroidWindowCaption/AnvilDroidWindowCaption.apk')): raise
                 else:
                     with os.fdopen(fd, 'rb') as current:
                         info = os.fstat(current.fileno())

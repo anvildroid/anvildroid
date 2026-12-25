@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 16 and later run a desktop organizer of their own. It gives each
+     task a caption that drags the task out of the host window showing it,
+     opens the first app fullscreen and places tasks again by its own rules.
+     Managed devices turn it off with an overlay made by their worker; this
+     one does it for System Waydroid. Earlier releases have no such resource. -->
+<resources>
+    <bool name="config_isDesktopModeSupported">false</bool>
+</resources>
