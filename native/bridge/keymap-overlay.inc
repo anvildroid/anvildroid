@@ -146,6 +146,7 @@ static const char *keymap_label(int key, char *buf, size_t size) {
 }
 static const char *keymap_point_label(const struct keymap_point *q,char *buf,size_t size) {
   if(q->kind==KEYMAP_DPAD)return !q->up_key||q->up_key==17?"WASD":q->up_key==103?"ARROWS":"MOVE";
+  if(q->kind==KEYMAP_ZOOM)return q->activation==KEYMAP_ZOOM_CTRL?"CTRL+SCROLL":"SCROLL";
   if(q->source==KEYMAP_SOURCE_POINTER)return "MOUSE";
   if(q->source==KEYMAP_SOURCE_MOUSE){
     static const char *buttons[]={"Mouse L","Mouse R","Mouse M","Mouse 4","Mouse 5"};
@@ -691,7 +692,7 @@ static void keymap_overlay_button(struct object *pointer,uint32_t button,uint32_
     }else{f->empty_click_ms=now?now:1;f->empty_click_x=x;f->empty_click_y=y;}
   }else if(hit&&hit==pointer->overlay_pressed&&!dragged){
     if(hit==-2)f->type_open=0;
-    else if(hit>=40&&hit<40+keymap_palette_count())keymap_editor_choose_kind(f,keymap_palette_tool(f,hit-40));
+    else if(hit>=40&&hit<40+keymap_palette_count(f))keymap_editor_choose_kind(f,keymap_palette_tool(f,hit-40));
     else if(hit>=20&&hit<36){struct keymap_rect r=l.properties[hit-20];keymap_property_action(f,hit-20,x<r.x+32?-1:x>=r.x+r.w-32?1:0);}
     else if(hit>=600&&hit<600+KEYMAP_POINTS){
       if(m->points[m->selected].kind!=KEYMAP_DPAD&&m->points[m->selected].source!=KEYMAP_SOURCE_POINTER){f->binding_capture=1;f->capture_field=KP_BIND;}

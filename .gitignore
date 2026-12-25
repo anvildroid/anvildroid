@@ -55,6 +55,7 @@ test_*.py
 !/tests/test_*.cjs
 !/tests/keymap-x11-sink.c
 !/tests/keymap-advanced.c
+!/tests/keymap-zoom.c
 !/tests/keymap-storage.c
 !/tests/scrcpy-mapping.c
 !/tests/keymap-overlay.c

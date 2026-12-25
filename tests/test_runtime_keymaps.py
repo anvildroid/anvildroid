@@ -54,6 +54,31 @@ class KeymapTests(unittest.TestCase):
             self.assertEqual(worker.parse_keymaps(bad,'default')['invalid_count'],1)
         self.assertEqual(worker.parse_keymaps(canonical.replace('ANVIL_KEYMAP ','ANVIL_KEYMAP\t'),'default')['invalid_count'],0)
 
+    def test_zoom_is_a_keyless_v4_row_with_named_settings(self):
+        zoom=[0,20000,30000,0,10,36384,30000,250,3,2,0,0,0,0,0,150,0,1,1]+[0]*12
+        touch=[0,32768,32768,0,7,49152,32768,250,3,2]+[0]*21
+        tap=[30,100,200,0,0,0,0,50,1,0,1]+[0]*20
+        def parse(*rows,version='4'):
+            return worker.parse_keymaps(f'BEGIN\nANVIL_KEYMAP {version} default com.game.test {len(rows)}\n'+
+                ''.join(' '.join(map(str,row))+'\n' for row in rows)+'END\n','default')
+        report=parse(zoom,touch,tap)
+        self.assertEqual(report['invalid_count'],0)
+        binding=report['profiles'][0]['bindings'][0]
+        self.assertEqual((binding['kind'],binding['evdev'],binding['input_source'],binding['sensitivity_x']),('zoom',0,'pointer',150))
+        self.assertEqual((binding['zoom_trigger'],binding['zoom_centre']),('ctrl_scroll','spot'))
+        self.assertEqual((binding['activation'],binding['invert_y']),('capture',1))
+        plain=zoom.copy();plain[17]=plain[18]=0
+        binding=parse(plain)['profiles'][0]['bindings'][0]
+        self.assertEqual((binding['zoom_trigger'],binding['zoom_centre']),('scroll','pointer'))
+        # Only Zoom rows carry the zoom names.
+        self.assertFalse(any('zoom_trigger' in b or 'zoom_centre' in b for b in report['profiles'][0]['bindings'][1:]))
+        for field,value in ((0,30),(9,0),(9,1),(15,9),(15,0),(18,2),(4,11)):
+            bad=zoom.copy();bad[field]=value
+            self.assertEqual(parse(bad)['invalid_count'],1,(field,value))
+        self.assertEqual(parse(zoom,plain)['invalid_count'],1)
+        self.assertEqual(parse(zoom[:19],version='3')['invalid_count'],1)
+        self.assertEqual(parse(zoom[:9],version='2')['invalid_count'],1)
+
     def test_inventory_scope_and_validation(self):
         good='BEGIN\nANVIL_KEYMAP 1 r-one com.game.test 2\n30 100 200 0\n57 65535 0 1\nEND\n'
         report=worker.parse_keymaps(good,'r-one')

@@ -130,7 +130,9 @@ static void absolute_pointer_leave(struct object *o) {
   if(buttons)absolute_pointer_packet(o,1,buttons);
   o->absolute_valid=0;
 }
+static int map_zoom_axis(struct object *,uint32_t,int32_t);
 static int absolute_pointer_axis(struct object *o,uint32_t axis,int32_t value) {
+  if(map_zoom_axis(o,axis,value))return 1;
   if(map_pointer_profile(o))return 1;
   if(!absolute_pointer_for(o))return 0;
   if(!o->absolute_valid||axis>1||map_count||!map_connect())return 1;
@@ -349,6 +351,7 @@ static void map_advanced_advance(int interval) {
     if(!a->owner)continue;
     if(!map_advanced_valid(a)){scrcpy_mapping_cancel();return;}
     struct keymap_point *p=&a->point;
+    if(p->kind==KEYMAP_ZOOM)continue; /* pinch fingers follow the wheel, not time */
     if(p->kind==KEYMAP_DPAD && p->ramp_ms && a->ramp<p->ramp_ms){
       a->ramp+=milliseconds;if(a->ramp>p->ramp_ms)a->ramp=p->ramp_ms;
       int x=a->ramp_x+(int)((int64_t)(a->target_x-a->ramp_x)*a->ramp/p->ramp_ms);
@@ -393,8 +396,10 @@ static void map_advanced_advance(int interval) {
     }
   }
 }
+static void map_zoom_idle(void);
 static void scrcpy_mapping_tick(void) {
   map_auto_capture_poll();
+  map_zoom_idle();
   long now=map_monotonic_ms();
   for(int i=0;i<10;++i)if(map_advanced[i].owner) {
     if(!map_advanced[i].started)map_advanced[i].started=now;
@@ -871,4 +876,119 @@ static int scrcpy_mapping_key(struct object *s, struct keymap_overlay *h, int ke
     return 1;
   }
   return map_advanced_key(s,h,i,key,state);
+}
+
+/* Zoom: the mouse wheel becomes a two-finger pinch. A wheel step puts two
+ * fingers down either side of the centre and moves them apart (wheel up) or
+ * together (wheel down); steps that follow within MAP_ZOOM_IDLE_MS continue
+ * the same pinch. The fingers lift when the wheel rests, or when they would
+ * meet or leave the task, and the next step starts a new pinch.
+ *
+ * Both fingers are ordinary contact slots, so every cancel path (focus loss,
+ * editor, F3, resize, task change) lifts them like any other control. Their
+ * private keys keep key and mouse lookups from ever matching them. Distances
+ * are in 1/65536 of the task's short edge, kept with eight fractional bits.
+ * The first finger's slot carries the pinch: target_x/target_y centre, ramp
+ * current half distance, ramp_y its limit, dx short edge, dy task width. */
+#define MAP_ZOOM_IDLE_MS 200
+enum { MAP_ZOOM_FIRST=770, MAP_ZOOM_SECOND=771 };
+enum { MAP_ZOOM_CLOSEST=2622, MAP_ZOOM_NARROW=5243, MAP_ZOOM_WIDE=15729, MAP_ZOOM_WIDEST=29491,
+       MAP_ZOOM_MARGIN=1311 };
+static long map_zoom_last;
+static int64_t map_zoom_rest; /* wheel travel too small to move a finger yet */
+static int map_zoom_slots(int *first,int *second) {
+  *first=*second=-1;
+  for(int i=0;i<10;++i)if(map_advanced[i].owner&&map_advanced[i].point.kind==KEYMAP_ZOOM) {
+    if(map_advanced[i].point.key==MAP_ZOOM_FIRST)*first=i;else *second=i;
+  }
+  return *first>=0&&*second>=0;
+}
+static void map_zoom_lift(void) {
+  int first,second;map_zoom_slots(&first,&second);
+  if(first>=0)map_advanced_end(first);
+  /* A failed lift cancels every contact, which already cleared this slot. */
+  if(second>=0&&map_advanced[second].owner&&map_advanced[second].point.kind==KEYMAP_ZOOM)
+    map_advanced_end(second);
+  map_zoom_rest=0;
+}
+static void map_zoom_idle(void) {
+  int first,second;
+  if(!map_zoom_slots(&first,&second)){if(first>=0||second>=0)map_zoom_lift();return;}
+  long now=map_monotonic_ms();
+  if(now<map_zoom_last||now-map_zoom_last>=MAP_ZOOM_IDLE_MS)map_zoom_lift();
+}
+/* XKB real modifier bit 2 is Control on every keymap. */
+static int map_zoom_ctrl(struct object *pointer,struct object *owner) {
+  for(struct object *keyboard=objects;keyboard;keyboard=keyboard->next)
+    if(keyboard->display==pointer->display&&keyboard->keyboard_focus==owner&&(keyboard->keyboard_mods&4))return 1;
+  return 0;
+}
+static const struct keymap_point *map_zoom_point(struct object *o,struct object **owner,int *task) {
+  struct keymap_overlay *h=map_pointer_hints(o,owner);
+  if(h)for(int i=0;i<h->model.count;++i)if(h->model.points[i].kind==KEYMAP_ZOOM) {
+    const struct keymap_point *p=&h->model.points[i];*task=h->task;
+    return p->activation==KEYMAP_ZOOM_CTRL&&!map_zoom_ctrl(o,*owner)?0:p;
+  }
+  return 0;
+}
+/* The host sends axis_source, axis_discrete and axis_stop around each wheel
+ * step. Android must not see those without the step the pinch consumed. */
+static int map_zoom_wheel(struct object *o) {
+  struct object *owner;int task;return map_zoom_point(o,&owner,&task)!=0;
+}
+static int map_zoom_begin(struct object *s,int task,const struct keymap_point *p,int cx,int cy,int apart) {
+  int tx,ty,tw,th,first=-1,second=-1;
+  if(!map_task(s,&tx,&ty,&tw,&th)||!map_connect())return 0;
+  for(int i=0;i<10;++i)if(!map_points[i]){if(first<0)first=i;else if(second<0)second=i;}
+  if(second<0)return 0; /* other controls hold the contacts: this step is ignored */
+  int edge=tw<th?tw:th;
+  /* Near an edge the centre moves inward, so both fingers stay on the task. */
+  int reach=(int)((int64_t)MAP_ZOOM_WIDE*edge/tw);
+  if(cx<MAP_ZOOM_MARGIN+reach)cx=MAP_ZOOM_MARGIN+reach;
+  if(cx>65535-MAP_ZOOM_MARGIN-reach)cx=65535-MAP_ZOOM_MARGIN-reach;
+  if(cy<MAP_ZOOM_MARGIN)cy=MAP_ZOOM_MARGIN;
+  if(cy>65535-MAP_ZOOM_MARGIN)cy=65535-MAP_ZOOM_MARGIN;
+  int64_t widest=(int64_t)((cx<65535-cx?cx:65535-cx)-MAP_ZOOM_MARGIN)*tw/edge;
+  if(widest>MAP_ZOOM_WIDEST)widest=MAP_ZOOM_WIDEST;
+  if(widest<MAP_ZOOM_WIDE)widest=MAP_ZOOM_WIDE;
+  int half=apart?MAP_ZOOM_NARROW:MAP_ZOOM_WIDE,offset=(int)((int64_t)half*edge/tw);
+  struct keymap_point finger=*p;
+  for(int n=0;n<2;++n) {
+    int slot=n?second:first;finger.key=n?MAP_ZOOM_SECOND:MAP_ZOOM_FIRST;
+    map_advanced[slot]=(struct map_advanced){.owner=s,.point=finger,.task=task,.target_x=cx,.target_y=cy,
+      .ramp=half*256,.ramp_y=(int)widest*256,.dx=edge,.dy=tw,.started=map_monotonic_ms()};
+    map_points[slot]=finger.key;++map_count;
+  }
+  map_zoom_rest=0;
+  return map_advanced_emit(first,0,cx-offset,cy)&&map_advanced_emit(second,0,cx+offset,cy);
+}
+static int map_zoom_axis(struct object *o,uint32_t axis,int32_t value) {
+  struct object *s;int task=0;const struct keymap_point *p=map_zoom_point(o,&s,&task);
+  if(!p||axis!=0)return 0;
+  if(!value)return 1;
+  int first,second,active=map_zoom_slots(&first,&second);
+  if((first>=0||second>=0)&&(!active||map_advanced[first].owner!=s)){map_zoom_lift();active=0;}
+  if(!active) {
+    int spot=p->invert_y==KEYMAP_ZOOM_AT_SPOT||map_cursor_pointer!=o;
+    if(!map_zoom_begin(s,task,p,spot?p->nx:map_cursor_x,spot?p->ny:map_cursor_y,value<0)||
+       !map_zoom_slots(&first,&second))return 1;
+  }
+  map_zoom_last=map_monotonic_ms();
+  struct map_advanced *z=&map_advanced[first];
+  /* One wheel notch (ten axis units) at 100% changes the distance by 15%. */
+  map_zoom_rest+=(int64_t)value*(p->sensitivity_x?p->sensitivity_x:100);
+  int64_t change=map_zoom_rest/170;map_zoom_rest-=change*170;
+  if(!change)return 1;
+  if(change>5000)change=5000;
+  if(change< -5000)change=-5000;
+  int64_t half=change<0?(int64_t)z->ramp*(10000-change)/10000:(int64_t)z->ramp*10000/(10000+change);
+  int limit=0;
+  if(half>=z->ramp_y){half=z->ramp_y;limit=1;}
+  if(half<=MAP_ZOOM_CLOSEST*256){half=MAP_ZOOM_CLOSEST*256;limit=1;}
+  z->ramp=(int)half;
+  int offset=(int)(half*z->dx/z->dy/256);
+  if(!map_advanced_emit(first,2,z->target_x-offset,z->target_y)||
+     !map_advanced_emit(second,2,z->target_x+offset,z->target_y))return 1;
+  if(limit)map_zoom_lift();
+  return 1;
 }

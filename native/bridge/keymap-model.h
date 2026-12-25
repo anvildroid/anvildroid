@@ -17,14 +17,22 @@ struct keymap_model {
 };
 
 enum { KEYMAP_BASIC, KEYMAP_DPAD, KEYMAP_SWIPE, KEYMAP_REPEAT,
-       KEYMAP_SKILL, KEYMAP_MACRO, KEYMAP_AIM, KEYMAP_MOUSE_TOUCH, KEYMAP_LOOK, KEYMAP_WALK };
+       KEYMAP_SKILL, KEYMAP_MACRO, KEYMAP_AIM, KEYMAP_MOUSE_TOUCH, KEYMAP_LOOK, KEYMAP_WALK,
+       KEYMAP_ZOOM };
+/* Zoom (kind 10) is a V4 row with no key: the mouse wheel pinches with two
+ * fingers. It reuses three V4 fields: sensitivity_x is the zoom speed in
+ * percent, activation 1 means Ctrl + scroll (0: plain scroll), invert_y 1
+ * pinches around the control's own spot (0: around the mouse pointer).
+ * Builds that predate it reject kind 10, so they refuse the file whole. */
+enum { KEYMAP_ZOOM_SCROLL, KEYMAP_ZOOM_CTRL };
+enum { KEYMAP_ZOOM_AT_POINTER, KEYMAP_ZOOM_AT_SPOT };
 enum { KEYMAP_SKILL_RELEASE, KEYMAP_SKILL_IMMEDIATE, KEYMAP_SKILL_TOGGLE };
 enum { KEYMAP_SOURCE_KEY, KEYMAP_SOURCE_MOUSE, KEYMAP_SOURCE_POINTER };
 enum { KEYMAP_END_LEGACY, KEYMAP_END_RELEASE, KEYMAP_END_HOLD };
 enum { KEYMAP_CAMERA_HOLD, KEYMAP_CAMERA_TOGGLE, KEYMAP_CAMERA_AUTO };
 static __attribute__((unused)) const char *keymap_kind_name(int kind) {
-  static const char *names[]={"Basic","WASD","Swipe","Repeat","Skill","Macro","Aim","Mouse touch","Look","Right-click walk"};
-  return kind>=0&&kind<=KEYMAP_WALK?names[kind]:"Invalid";
+  static const char *names[]={"Basic","WASD","Swipe","Repeat","Skill","Macro","Aim","Mouse touch","Look","Right-click walk","Zoom"};
+  return kind>=0&&kind<=KEYMAP_ZOOM?names[kind]:"Invalid";
 }
 /* Keyboard reservations include secondary actions, so one physical event can
  * never activate two controls. Zero secondary fields preserve legacy profiles. */
@@ -53,7 +61,7 @@ static int keymap_valid(const struct keymap_model *m, int assigned) {
     if (p->key < 0 || p->key > 767 || (assigned && !p->key && p->source!=KEYMAP_SOURCE_POINTER) || p->key == 1 ||
         (p->source==KEYMAP_SOURCE_KEY && p->key && !keymap_keyboard_key(p->key)) ||
         p->nx < 0 || p->nx > 65535 || p->ny < 0 || p->ny > 65535 ||
-        (p->hold != 0 && p->hold != 1) || p->kind<0 || p->kind>KEYMAP_WALK ||
+        (p->hold != 0 && p->hold != 1) || p->kind<0 || p->kind>KEYMAP_ZOOM ||
         p->ex<0 || p->ex>65535 || p->ey<0 || p->ey>65535 ||
         p->duration<0 || p->duration>5000 || p->repeats<0 || p->repeats>20 ||
         (p->kind && (p->duration<50 || p->duration>5000 || p->repeats<1 || p->repeats>20)))
@@ -65,12 +73,13 @@ static int keymap_valid(const struct keymap_model *m, int assigned) {
         p->invert_y<0 || p->invert_y>1 || p->activation<0 || p->activation>KEYMAP_CAMERA_AUTO ||
         (p->activation==KEYMAP_CAMERA_AUTO&&p->kind!=KEYMAP_LOOK)) return 0;
     if (p->source==KEYMAP_SOURCE_MOUSE && (p->key<272 || p->key>276)) return 0;
-    if ((p->source==KEYMAP_SOURCE_POINTER)!=(p->kind==KEYMAP_MOUSE_TOUCH) ||
+    if ((p->source==KEYMAP_SOURCE_POINTER)!=(p->kind==KEYMAP_MOUSE_TOUCH||p->kind==KEYMAP_ZOOM) ||
         (p->source==KEYMAP_SOURCE_POINTER && p->key!=0)) return 0;
     if (p->kind==KEYMAP_LOOK && (p->look_width<256 || p->look_height<256 ||
         p->nx<p->look_width || p->nx+p->look_width>65535 ||
         p->ny<p->look_height || p->ny+p->look_height>65535 ||
         p->sensitivity_x<10 || p->sensitivity_y<10)) return 0;
+    if (p->kind==KEYMAP_ZOOM && (p->sensitivity_x<10 || p->activation>KEYMAP_ZOOM_CTRL)) return 0;
     if (p->kind==KEYMAP_MACRO && p->duration*p->repeats*2>10000) return 0;
     if (p->kind==KEYMAP_DPAD && (p->key!=keymap_dpad_key(p,0) || p->source!=KEYMAP_SOURCE_KEY)) return 0;
     if(p->up_key||p->left_key||p->down_key||p->right_key) {
@@ -98,7 +107,7 @@ static int keymap_valid(const struct keymap_model *m, int assigned) {
       int other[8],nother=keymap_key_reservations(q,other);
       for(int a=0;a<nkeys;++a)for(int b=0;b<nother;++b)if(keys[a]==other[b])return 0;
       if(p->drag_shot&&q->drag_shot)return 0;
-      if ((p->kind==KEYMAP_MOUSE_TOUCH || p->kind==KEYMAP_LOOK) && q->kind==p->kind) return 0;
+      if ((p->kind==KEYMAP_MOUSE_TOUCH || p->kind==KEYMAP_LOOK || p->kind==KEYMAP_ZOOM) && q->kind==p->kind) return 0;
       if (p->kind==KEYMAP_AIM && q->source==KEYMAP_SOURCE_MOUSE && q->key==272) return 0;
       if (p->key && p->source==q->source && p->key==q->key) return 0;
     }
@@ -175,6 +184,7 @@ static void keymap_set_kind(struct keymap_point *p, int kind) {
   if (kind==KEYMAP_SKILL) p->radius=8192;
   if (kind==KEYMAP_WALK) { p->source=KEYMAP_SOURCE_MOUSE;p->key=273;p->radius=8192; }
   if (kind==KEYMAP_MOUSE_TOUCH) { p->source=KEYMAP_SOURCE_POINTER; p->key=0; }
+  if (kind==KEYMAP_ZOOM) { p->source=KEYMAP_SOURCE_POINTER; p->key=0; p->sensitivity_x=100; }
   if (kind==KEYMAP_LOOK) {
     if(p->nx<256)p->nx=256;
     if(p->nx>65279)p->nx=65279;

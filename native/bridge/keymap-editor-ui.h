@@ -46,9 +46,9 @@ static int keymap_effective_hold(const struct keymap_point *q) {
 }
 /* One name per control, shared by the palette, canvas caption and inspector. */
 static const char *keymap_control_name(const struct keymap_point *q) {
-  static const char *names[]={"Tap","Joystick","Swipe","Repeat tap","Skill","Macro","Aim point","Mouse touch","Mouse camera","Right-click move"};
+  static const char *names[]={"Tap","Joystick","Swipe","Repeat tap","Skill","Macro","Aim point","Mouse touch","Mouse camera","Right-click move","Zoom"};
   if(q->kind==KEYMAP_BASIC)return keymap_effective_hold(q)?"Hold":"Tap";
-  return q->kind>0&&q->kind<=KEYMAP_WALK?names[q->kind]:"Control";
+  return q->kind>0&&q->kind<=KEYMAP_ZOOM?names[q->kind]:"Control";
 }
 static const char *keymap_binding_name(int source,int key,char *b,size_t n) {
   static const char *buttons[]={"Left mouse","Right mouse","Middle mouse","Mouse 4","Mouse 5"};
@@ -183,26 +183,29 @@ static struct keymap_confirm keymap_confirm_layout(int w,int h) {
 enum { KP_BIND=1,KP_END,KP_DURATION,KP_REPEATS,KP_RADIUS,KP_RAMP,KP_WIDTH,KP_HEIGHT,
   KP_SENSX,KP_SENSY,KP_INVERT,KP_CAPTURE,KP_UP,KP_LEFT,KP_DOWN,KP_RIGHT,
   KP_DIRECTIONS,KP_WALK_KEY,KP_WALK_RADIUS,KP_SUSPEND,KP_DRAG,KP_SKILL_MODE,KP_CANCEL_KEY,
-  KP_CANCEL_X,KP_CANCEL_Y,KP_SKILL_RADIUS };
-/* Palette tools: model kinds 0..9 plus shortcuts made of those same kinds. */
-enum { KT_FPS=10,KT_SHOOT,KT_WASD_TAP,KT_HOLD,KT_MORE,KT_BACK,KT_COUNT };
+  KP_CANCEL_X,KP_CANCEL_Y,KP_SKILL_RADIUS,KP_ZOOM_TRIGGER,KP_ZOOM_CENTRE };
+/* Palette tools: model kinds 0..10 plus shortcuts made of those same kinds. */
+enum { KT_FPS=KEYMAP_ZOOM+1,KT_SHOOT,KT_WASD_TAP,KT_HOLD,KT_MORE,KT_BACK,KT_COUNT };
 static const int keymap_palette_main[]={KEYMAP_BASIC,KEYMAP_DPAD,KEYMAP_LOOK,KT_SHOOT,KEYMAP_SKILL,KT_FPS,KT_WASD_TAP,KT_MORE};
-static const int keymap_palette_rest[]={KT_BACK,KT_HOLD,KEYMAP_SWIPE,KEYMAP_REPEAT,KEYMAP_MACRO,KEYMAP_AIM,KEYMAP_MOUSE_TOUCH,KEYMAP_WALK};
-static int keymap_palette_count(void) { return 8; }
+static const int keymap_palette_rest[]={KT_BACK,KT_HOLD,KEYMAP_SWIPE,KEYMAP_REPEAT,KEYMAP_MACRO,KEYMAP_AIM,KEYMAP_MOUSE_TOUCH,KEYMAP_WALK,KEYMAP_ZOOM};
+static int keymap_palette_count(const struct keymap_overlay *f) {
+  return f->palette_more?(int)(sizeof(keymap_palette_rest)/sizeof(keymap_palette_rest[0])):
+    (int)(sizeof(keymap_palette_main)/sizeof(keymap_palette_main[0]));
+}
 static int keymap_palette_tool(const struct keymap_overlay *f,int row) {
-  if(row<0||row>=keymap_palette_count())return -1;
+  if(row<0||row>=keymap_palette_count(f))return -1;
   return f->palette_more?keymap_palette_rest[row]:keymap_palette_main[row];
 }
 static const char *keymap_tool_label(int tool) {
-  static const char *names[]={"Tap","Joystick (WASD)","Swipe","Repeat tap","Skill","Macro","Aim point","Mouse touch","Mouse camera","Right-click move",
+  static const char *names[]={"Tap","Joystick (WASD)","Swipe","Repeat tap","Skill","Macro","Aim point","Mouse touch","Mouse camera","Right-click move","Zoom",
     "Starter: shooter","Shoot (left mouse)","Starter: WASD + tap","Hold","More controls...","< Back"};
   return tool>=0&&tool<KT_COUNT?names[tool]:"Unknown";
 }
 static const char *keymap_tool_description(int tool) {
   static const char *help[]={"A key taps one spot on the screen","W A S D move the on-screen stick","A key drags from start to end point","Taps again and again while held",
     "Hold the key, aim with the mouse, release","Repeats a tap pattern (advanced)","Older mouse aim with a fire point","Left click touches where it points",
-    "Aim by moving the mouse (shooters)","Right mouse button steers a stick","Adds Mouse camera + Shoot in one click","Left click holds the fire button",
-    "Adds a Joystick and one Tap in one click","Finger stays down while the key is held","Hold, Swipe, Repeat tap, Macro, ...","Tap, Joystick, Mouse camera, ..."};
+    "Aim by moving the mouse (shooters)","Right mouse button steers a stick","Mouse wheel pinches with two fingers","Adds Mouse camera + Shoot in one click","Left click holds the fire button",
+    "Adds a Joystick and one Tap in one click","Finger stays down while the key is held","Hold, Swipe, Repeat tap, Zoom, ...","Tap, Joystick, Mouse camera, ..."};
   return tool>=0&&tool<KT_COUNT?help[tool]:"";
 }
 static struct keymap_layout keymap_controls_layout(const struct keymap_overlay *f) {
@@ -219,7 +222,7 @@ static int keymap_type_hit(const struct keymap_overlay *f,int x,int y) {
   if(keymap_contains(l.detach,x,y))return 17;
   if(keymap_contains(l.up,x,y))return 15;
   if(keymap_contains(l.down,x,y))return 16;
-  for(int i=0;i<keymap_palette_count();++i)if(keymap_contains(keymap_type_rect(f,i),x,y))return 40+i;
+  for(int i=0;i<keymap_palette_count(f);++i)if(keymap_contains(keymap_type_rect(f,i),x,y))return 40+i;
   return -2;
 }
 static void keymap_status(struct keymap_overlay *f,int error,const char *text) {
@@ -318,7 +321,7 @@ static void keymap_editor_choose_kind(struct keymap_overlay *f,int tool) {
   int kind=tool==KT_SHOOT||tool==KT_HOLD?KEYMAP_BASIC:tool;
   /* The profile allows one of each of these; show it instead of adding a
    * second one that would make the whole draft unsaveable. */
-  int existing=kind==KEYMAP_LOOK||kind==KEYMAP_MOUSE_TOUCH||kind==KEYMAP_WALK?keymap_kind_index(m,kind):-1;
+  int existing=kind==KEYMAP_LOOK||kind==KEYMAP_MOUSE_TOUCH||kind==KEYMAP_WALK||kind==KEYMAP_ZOOM?keymap_kind_index(m,kind):-1;
   if(existing>=0){
     m->selected=existing;
     snprintf(text,sizeof(text),"Only one %s per game; the existing one is selected",keymap_control_name(&m->points[existing]));
@@ -338,7 +341,7 @@ static void keymap_editor_choose_kind(struct keymap_overlay *f,int tool) {
 static int keymap_editor_place(struct keymap_overlay *f,int x,int y) {
   struct keymap_model *m=&f->model,old=*m;int tool=f->placement_kind;
   int kind=tool==KT_SHOOT||tool==KT_HOLD?KEYMAP_BASIC:tool,was_valid=keymap_valid(m,0);
-  if(kind<0||kind>KEYMAP_WALK||!keymap_add(m,x,y,f->piece.width,f->piece.height)){m->placing=0;return 0;}
+  if(kind<0||kind>KEYMAP_ZOOM||!keymap_add(m,x,y,f->piece.width,f->piece.height)){m->placing=0;return 0;}
   struct keymap_point *q=&m->points[m->selected];keymap_set_kind(q,kind);
   if(kind==KEYMAP_LOOK){
     q->key=63;q->source=KEYMAP_SOURCE_KEY;q->activation=KEYMAP_CAMERA_AUTO;
@@ -350,6 +353,7 @@ static int keymap_editor_place(struct keymap_overlay *f,int x,int y) {
     if(!keymap_editor_free_directions(m,m->selected)){*m=old;m->placing=0;m->error=1;keymap_status(f,1,"No free direction keys left for a Joystick");return 0;}
     keymap_status(f,0,q->up_key?"Joystick added with spare keys; change them in the panel.":"Joystick added on W A S D. Drag R to resize it.");
   }
+  if(kind==KEYMAP_ZOOM)keymap_status(f,0,"Zoom added. Scroll the mouse wheel over the game to zoom.");
   if(tool==KT_HOLD||tool==KT_SHOOT||(f->placement_hold&&(kind==KEYMAP_BASIC||kind==KEYMAP_SWIPE)))keymap_editor_set_end(q,1);
   if(tool==KT_SHOOT){
     q->key=272;q->source=KEYMAP_SOURCE_MOUSE;
@@ -408,6 +412,7 @@ static int keymap_inspector_fields(const struct keymap_overlay *f,int *out) {
   if(q->kind==KEYMAP_LOOK){out[n++]=KP_CAPTURE;if(q->activation)out[n++]=KP_SUSPEND;out[n++]=KP_WIDTH;out[n++]=KP_HEIGHT;out[n++]=KP_SENSX;out[n++]=KP_SENSY;out[n++]=KP_INVERT;}
   if(q->kind==KEYMAP_BASIC&&q->source==KEYMAP_SOURCE_MOUSE&&keymap_effective_hold(q))out[n++]=KP_DRAG;
   if(q->kind==KEYMAP_SKILL){out[n++]=KP_SKILL_MODE;out[n++]=KP_SKILL_RADIUS;out[n++]=KP_CANCEL_KEY;if(q->cancel_key){out[n++]=KP_CANCEL_X;out[n++]=KP_CANCEL_Y;}}
+  if(q->kind==KEYMAP_ZOOM){out[n++]=KP_ZOOM_TRIGGER;out[n++]=KP_ZOOM_CENTRE;out[n++]=KP_SENSX;}
   return n;
 }
 static const char *keymap_field_name(const struct keymap_point *q,int field) {
@@ -419,7 +424,7 @@ static const char *keymap_field_name(const struct keymap_point *q,int field) {
     case KP_WALK_KEY:return "Slow-walk key";case KP_WALK_RADIUS:return "Slow-walk reach";
     case KP_SUSPEND:return "Show cursor key";
     case KP_WIDTH:return "Camera area width";case KP_HEIGHT:return "Camera area height";
-    case KP_SENSX:return "Speed left/right";case KP_SENSY:return "Speed up/down";
+    case KP_SENSX:return q->kind==KEYMAP_ZOOM?"Zoom speed":"Speed left/right";case KP_SENSY:return "Speed up/down";
     case KP_SKILL_RADIUS:return "Aim range";case KP_CANCEL_KEY:return "Cancel key";
     case KP_CANCEL_X:return "Cancel point X";case KP_CANCEL_Y:return "Cancel point Y";
   }
@@ -466,6 +471,8 @@ static const char *keymap_property_label(const struct keymap_overlay *f,int i,ch
     case KP_SUSPEND:snprintf(b,n,"%s: %s",name,q->suspend_key?keymap_label(q->suspend_key,k,sizeof(k)):"none  [set]");break;
     case KP_INVERT:return q->invert_y?"Invert up/down: on":"Invert up/down: off";
     case KP_DRAG:return q->drag_shot?"Aim by dragging: on":"Aim by dragging: off";
+    case KP_ZOOM_TRIGGER:return q->activation==KEYMAP_ZOOM_CTRL?"Zoom with: Ctrl + scroll":"Zoom with: Scroll";
+    case KP_ZOOM_CENTRE:return q->invert_y==KEYMAP_ZOOM_AT_SPOT?"Centre: this spot":"Centre: mouse pointer";
     case KP_SKILL_MODE:{const char *modes[]={"release key to cast","cast at once","press again to cast"};snprintf(b,n,"Skill: %s",modes[q->skill_mode%3]);break;}
     case KP_CANCEL_KEY:snprintf(b,n,"%s: %s",name,q->cancel_key?keymap_label(q->cancel_key,k,sizeof(k)):"none  [set]");break;
     default:snprintf(b,n,"- %s: %d%s +",name,keymap_field_value(q,field),unit);
@@ -482,7 +489,7 @@ static int keymap_editor_can_clone(const struct keymap_overlay *f) {
   const struct keymap_model *m=&f->model;
   if(m->selected<0||m->selected>=m->count||m->count>=KEYMAP_POINTS)return 0;
   int kind=m->points[m->selected].kind;
-  return kind!=KEYMAP_LOOK&&kind!=KEYMAP_MOUSE_TOUCH&&kind!=KEYMAP_WALK;
+  return kind!=KEYMAP_LOOK&&kind!=KEYMAP_MOUSE_TOUCH&&kind!=KEYMAP_WALK&&kind!=KEYMAP_ZOOM;
 }
 static void keymap_history_init(struct keymap_overlay *f) {
   if(f->history)return;
@@ -560,6 +567,8 @@ static void keymap_property_action(struct keymap_overlay *f,int i,int delta) {
     case KP_SENSX:case KP_SENSY:v=field==KP_SENSX?&q->sensitivity_x:&q->sensitivity_y;min=10;max=1000;step=10;break;
     case KP_INVERT:q->invert_y=!q->invert_y;break;
     case KP_DRAG:q->drag_shot=!q->drag_shot;break;
+    case KP_ZOOM_TRIGGER:q->activation=q->activation==KEYMAP_ZOOM_CTRL?KEYMAP_ZOOM_SCROLL:KEYMAP_ZOOM_CTRL;break;
+    case KP_ZOOM_CENTRE:q->invert_y=q->invert_y==KEYMAP_ZOOM_AT_SPOT?KEYMAP_ZOOM_AT_POINTER:KEYMAP_ZOOM_AT_SPOT;break;
     case KP_SKILL_MODE:q->skill_mode=(q->skill_mode+1)%3;break;
     case KP_CANCEL_X:case KP_CANCEL_Y:v=field==KP_CANCEL_X?&q->cancel_x:&q->cancel_y;step=1024;break;
   }
@@ -649,7 +658,7 @@ static int keymap_editor_assign(struct keymap_overlay *f,int source,int key) {
 }
 static void keymap_editor_scroll(struct keymap_overlay *f,int delta) {
   struct keymap_layout l=keymap_controls_layout(f);
-  int fields[32],count=f->type_open?keymap_palette_count():keymap_inspector_fields(f,fields);
+  int fields[32],count=f->type_open?keymap_palette_count(f):keymap_inspector_fields(f,fields);
   int *offset=f->type_open?&f->palette_scroll:&f->inspector_scroll;
   int limit=count-l.rows;if(limit<0)limit=0;*offset+=delta;if(*offset<0)*offset=0;if(*offset>limit)*offset=limit;
 }
@@ -698,6 +707,8 @@ static const char *keymap_editor_hint(const struct keymap_overlay *f,char *b,int
   if(f->disabled)return "Controls are off while you play. F3 turns them back on.";
   if(q&&(q->kind==KEYMAP_SWIPE||q->kind==KEYMAP_SKILL||q->kind==KEYMAP_AIM||q->kind==KEYMAP_MACRO))
     return "Drag to move; drag E to set the end point (F7: at the pointer). Del deletes.";
+  if(q&&q->kind==KEYMAP_ZOOM)return q->invert_y==KEYMAP_ZOOM_AT_SPOT?"Drag it to the spot the zoom should centre on. Del deletes.":
+    "The wheel zooms where the mouse points. Del deletes, Backspace undoes.";
   if(q)return "Drag to move. Click its key to change it. Del deletes, Backspace undoes.";
   if(!m->count)return "Click Add and pick a control, or double-click the game to add a Tap";
   return "Click a control to edit it. Double-click the game to add a Tap.";
@@ -826,7 +837,7 @@ static void keymap_editor_paint(uint32_t *p,int w,int h,const struct keymap_over
         else snprintf(title,sizeof(title),"No control selected");
         keymap_text_scaled_clipped(p,w,h,l.detach.x-4,l.panel.x+8,80,title,0xff93d9ff,1);
         keymap_ui_button(p,w,h,l.detach,f->detached?"Dock":"Detach",0,1);}
-      int fields[32],total=f->type_open?keymap_palette_count():keymap_inspector_fields(f,fields);
+      int fields[32],total=f->type_open?keymap_palette_count(f):keymap_inspector_fields(f,fields);
       for(int i=0;i<l.rows;++i){char label[100];
         if(f->type_open){int tool=keymap_palette_tool(f,i+f->palette_scroll);if(tool<0)break;
           struct keymap_rect r=l.properties[i];keymap_box(p,w,h,r,4,tool==KT_MORE||tool==KT_BACK?0xff223040:0xff293748);

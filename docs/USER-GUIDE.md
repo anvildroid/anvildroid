@@ -159,8 +159,19 @@ game and device.
 | <kbd>Esc</kbd> | Cancel the current step in the editor |
 
 Controls you can place: Tap, Hold, Joystick, Swipe, Repeat tap, Skill, Macro,
-Aim point, Mouse touch, Mouse camera and Right-click move.
+Aim point, Mouse touch, Mouse camera, Right-click move and Zoom.
 [Game controls](GAME-CONTROLS.md) describes each one.
+
+**Zoom with the mouse wheel.** For games and maps that zoom with two fingers,
+add **Zoom** (under **More controls...**), one per game. Scrolling up moves
+two fingers apart (zoom in), scrolling down moves them together (zoom out);
+keep scrolling to keep zooming. Select the control to change:
+
+- **Zoom with** - **Scroll**, or **Ctrl + scroll** when the game also needs
+  the plain wheel (for example to scroll lists).
+- **Centre** - **mouse pointer** zooms where you point; **this spot** always
+  zooms around the place you dragged the control to.
+- **Zoom speed** - how far one wheel step zooms, 10% to 1000%.
 
 The **Game Controls** page lists every game with saved controls, per device,
 with its keys ("Space · Hold", "W A S D · Joystick"). A device has to be

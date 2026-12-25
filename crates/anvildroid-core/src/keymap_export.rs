@@ -85,6 +85,25 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(),saved);
         std::fs::remove_dir_all(root).unwrap();
     }
+    /// Zoom is a V4 row of kind 10: the export passes its row through byte for byte.
+    #[test]
+    fn exports_a_profile_with_a_zoom_row_unchanged() {
+        let row = "0 20000 30000 0 10 36384 30000 250 3 2 0 0 0 0 0 150 0 1 1 0 0 0 0 0 0 0 0 0 0 0 0";
+        let profile = format!("ANVIL_KEYMAP 4 default com.test.game 1\n{row}\n");
+        let content = serde_json::json!({"format":"anvildroid-scheme","version":1,"name":"Zoom",
+            "profile":profile,"reference":null}).to_string();
+        let path = std::env::temp_dir().join(format!("anvil-scheme-zoom-{}.json",std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        write_scheme(&content,"default","com.test.game",&path).unwrap();
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["profile"].as_str(),Some(profile.as_str()));
+        std::fs::remove_file(&path).unwrap();
+        // The row count in the header still has to match, and V5 does not exist.
+        let other = std::env::temp_dir().join(format!("anvil-scheme-zoom-bad-{}.json",std::process::id()));
+        for bad in [content.replace("com.test.game 1","com.test.game 2"),content.replace("ANVIL_KEYMAP 4","ANVIL_KEYMAP 5")] {
+            assert!(write_scheme(&bad,"default","com.test.game",&other).is_err()); assert!(!other.exists());
+        }
+    }
     #[test]
     fn rejects_unsupported_oversized_and_malformed_export_before_creating_file() {
         let path=std::env::temp_dir().join(format!("anvil-scheme-invalid-{}.json",std::process::id()));

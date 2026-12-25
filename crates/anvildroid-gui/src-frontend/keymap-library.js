@@ -31,6 +31,7 @@
   }
   // What the chip shows for one control: a joystick lists its four direction keys.
   function keyLabel(b){
+    if(b.kind==='zoom')return b.zoom_trigger==='ctrl_scroll'?'Ctrl + Scroll':'Scroll';
     if(b.kind!=='wasd')return physicalLabel(b.evdev,b.input_source);
     if(!b.up_key)return 'W A S D';
     const keys=[b.up_key,b.left_key,b.down_key,b.right_key];
@@ -47,11 +48,11 @@
       packages.add(p.package);const keys=new Set(),reserved=new Set();
       for(const b of p.bindings){
         const source=b?.input_source||'keyboard',v3=b?.input_source!==undefined;
-        const bindingKey=`${source}:${b?.evdev}`;
+        const bindingKey=b?.kind==='zoom'?'zoom:0':`${source}:${b?.evdev}`;
         if(!b||!['keyboard','mouse','pointer'].includes(source)||!Number.isInteger(b.evdev)||
            (source==='keyboard'&&(b.evdev<2||b.evdev>767))||(source==='mouse'&&(b.evdev<272||b.evdev>276))||
-           ((source==='pointer')!==(b.kind==='mouse_touch'))||(source==='pointer'&&b.evdev!==0)||keys.has(bindingKey)||
-           !['tap','hold','wasd','swipe','repeat','skill','macro','aim','mouse_touch','look','walk'].includes(b.kind)||!['nx','ny'].every(k=>Number.isInteger(b[k])&&b[k]>=0&&b[k]<=65535))throw new Error('Invalid control');
+           ((source==='pointer')!==['mouse_touch','zoom'].includes(b.kind))||(source==='pointer'&&b.evdev!==0)||keys.has(bindingKey)||
+           !['tap','hold','wasd','swipe','repeat','skill','macro','aim','mouse_touch','look','walk','zoom'].includes(b.kind)||!['nx','ny'].every(k=>Number.isInteger(b[k])&&b[k]>=0&&b[k]<=65535))throw new Error('Invalid control');
         if(!['tap','hold'].includes(b.kind)&&
            (!['end_nx','end_ny'].every(k=>Number.isInteger(b[k])&&b[k]>=0&&b[k]<=65535)||
             !Number.isInteger(b.duration_ms)||b.duration_ms<50||b.duration_ms>5000||
@@ -79,6 +80,9 @@
           ([b.skill_mode,b.cancel_key,b.cancel_x,b.cancel_y].some(Boolean)&&b.kind!=='skill')||
           ((b.cancel_x||b.cancel_y)&&!b.cancel_key)))throw new Error('Invalid V4 control');
         if(b.kind==='walk'&&(!v4||source!=='mouse'||b.evdev!==273||!b.radius))throw new Error('Invalid pointer movement');
+        // Zoom reuses three fields; the two zoom_* names must say the same thing.
+        if((b.kind==='zoom')!==(b.zoom_trigger!==undefined)||(b.kind==='zoom')!==(b.zoom_centre!==undefined)||(b.kind==='zoom'&&(!v4||b.sensitivity_x<10||
+          b.zoom_trigger!==({hold:'scroll',capture:'ctrl_scroll'})[b.activation]||b.zoom_centre!==['pointer','spot'][b.invert_y])))throw new Error('Invalid zoom control');
         const claims=b.kind==='wasd'?(b.up_key?directions:[17,30,31,32]):source==='keyboard'?[b.evdev]:[];
         claims.push(...[b.walk_key,b.suspend_key,b.cancel_key].filter(Boolean));
         if(new Set(claims).size!==claims.length||claims.some(k=>k<2||k>767||[60,61,62].includes(k)||reserved.has(k)))throw new Error('Conflicting keyboard controls');
@@ -86,14 +90,14 @@
         keys.add(bindingKey);
       }
       if(p.bindings.reduce((n,b)=>n+(b.drag_shot||0),0)>1)throw new Error('Duplicate drag shot controls');
-      if(['mouse_touch','look'].some(kind=>p.bindings.filter(b=>b.kind===kind).length>1)||
+      if(['mouse_touch','look','zoom'].some(kind=>p.bindings.filter(b=>b.kind===kind).length>1)||
          (p.bindings.some(b=>b.kind==='aim')&&keys.has('mouse:272')))throw new Error('Conflicting pointer controls');
       return {...p,source:'runtime'};
     });
   }
   // The same control names as the editor in the app window.
   const KIND_NAMES={tap:'Tap',hold:'Hold',wasd:'Joystick',swipe:'Swipe',repeat:'Repeat tap',skill:'Skill',macro:'Macro',
-    aim:'Aim point',mouse_touch:'Mouse touch',look:'Mouse camera',walk:'Right-click move'};
+    aim:'Aim point',mouse_touch:'Mouse touch',look:'Mouse camera',walk:'Right-click move',zoom:'Zoom'};
   // Tooltip: control name, its key, then settings in plain words. No screen coordinates.
   function bindingTitle(b){
     const parts=[`${KIND_NAMES[b.kind]} · ${keyLabel(b)}`];
@@ -105,6 +109,11 @@
       parts.push(({hold:'works while held',capture:'press to turn on or off',auto:'always on; press to lock or unlock the mouse'})[b.activation]);
       parts.push(`sensitivity ${b.sensitivity_x}% / ${b.sensitivity_y}%`);
       if(b.invert_y)parts.push('up and down inverted');
+    }
+    if(b.kind==='zoom'){
+      parts.push('the mouse wheel pinches with two fingers');
+      parts.push(b.zoom_centre==='spot'?'zooms around its spot on the game':'zooms where the mouse points');
+      parts.push(`speed ${b.sensitivity_x}%`);
     }
     if(b.walk_key)parts.push(`${physicalLabel(b.walk_key)} walks slowly (${b.walk_radius||40}%)`);
     if(b.suspend_key)parts.push(`${physicalLabel(b.suspend_key)} shows the cursor`);

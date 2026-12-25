@@ -422,6 +422,7 @@ static int map_pointer_profile(struct object *);
 static int absolute_pointer_button(struct object *,uint32_t,uint32_t);
 static int map_advanced_release(uint32_t);
 static int absolute_pointer_axis(struct object *,uint32_t,int32_t);
+static int map_zoom_wheel(struct object *);
 static void absolute_pointer_leave(struct object *);
 static void map_pointer_enter(struct object *,struct proxy *);
 static void csd_pointer_enter(void *data, struct proxy *p, uint32_t serial,
@@ -613,17 +614,23 @@ static int csd_pointer_stream_owned(struct object *o) {
   pthread_mutex_lock(mutex);int owned=map_pointer_profile(o);pthread_mutex_unlock(mutex);
   return owned;
 }
+/* A Zoom control turns vertical wheel steps into a pinch: drop their
+ * companions too. Frames stay, because motion and buttons still need them. */
+static int csd_pointer_wheel_owned(struct object *o,uint32_t axis) {
+  pthread_mutex_lock(mutex);int owned=map_pointer_profile(o)||(axis==0&&map_zoom_wheel(o));pthread_mutex_unlock(mutex);
+  return owned;
+}
 static void csd_pointer_frame(void *d,struct proxy *p) {
   struct object *o=d; if (!o->csd_suppress && !csd_pointer_stream_owned(o) && o->listener[5]) ((void (*)(void *,struct proxy *))o->listener[5])(o->listener_data,p);
 }
 static void csd_pointer_source(void *d,struct proxy *p,uint32_t source) {
-  struct object *o=d; if (!o->csd_suppress && !csd_pointer_stream_owned(o) && o->listener[6]) ((void (*)(void *,struct proxy *,uint32_t))o->listener[6])(o->listener_data,p,source);
+  struct object *o=d; if (!o->csd_suppress && !csd_pointer_wheel_owned(o,0) && o->listener[6]) ((void (*)(void *,struct proxy *,uint32_t))o->listener[6])(o->listener_data,p,source);
 }
 static void csd_pointer_stop(void *d,struct proxy *p,uint32_t t,uint32_t axis) {
-  struct object *o=d; if (!o->csd_suppress && !csd_pointer_stream_owned(o) && o->listener[7]) ((void (*)(void *,struct proxy *,uint32_t,uint32_t))o->listener[7])(o->listener_data,p,t,axis);
+  struct object *o=d; if (!o->csd_suppress && !csd_pointer_wheel_owned(o,axis) && o->listener[7]) ((void (*)(void *,struct proxy *,uint32_t,uint32_t))o->listener[7])(o->listener_data,p,t,axis);
 }
 static void csd_pointer_discrete(void *d,struct proxy *p,uint32_t axis,int32_t steps) {
-  struct object *o=d; if (!o->csd_suppress && !csd_pointer_stream_owned(o) && o->listener[8]) ((void (*)(void *,struct proxy *,uint32_t,int32_t))o->listener[8])(o->listener_data,p,axis,steps);
+  struct object *o=d; if (!o->csd_suppress && !csd_pointer_wheel_owned(o,axis) && o->listener[8]) ((void (*)(void *,struct proxy *,uint32_t,int32_t))o->listener[8])(o->listener_data,p,axis,steps);
 }
 static void (*csd_pointer_listener[])(void) = {
   (void (*)(void))csd_pointer_enter,(void (*)(void))csd_pointer_leave,

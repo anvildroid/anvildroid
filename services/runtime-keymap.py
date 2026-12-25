@@ -116,7 +116,7 @@ def parse_keymaps(output, identifier):
                 require(len(values)=={'1':4,'2':9,'3':19,'4':31}[header[1]], 'Invalid binding fields')
                 key,x,y,hold=values[:4]
                 kind,ex,ey,duration,repeats=values[4:9] if header[1]!='1' else (0,0,0,0,0)
-                require(0<=kind<=({'1':0,'2':6,'3':8,'4':9}[header[1]]) and 0<=ex<=65535 and 0<=ey<=65535 and
+                require(0<=kind<=({'1':0,'2':6,'3':8,'4':10}[header[1]]) and 0<=ex<=65535 and 0<=ey<=65535 and
                         0<=duration<=5000 and 0<=repeats<=20 and
                         (kind==0 or 50<=duration<=5000 and 1<=repeats<=20) and
                         (kind!=5 or duration*repeats*2<=10000) and
@@ -126,9 +126,11 @@ def parse_keymaps(output, identifier):
                         0<=ramp<=1000 and 0<=lw<=32767 and 0<=lh<=32767 and 0<=sx<=1000 and 0<=sy<=1000 and
                         invert in (0,1) and activation in (0,1,2) and
                         (activation!=2 or kind==8), 'Invalid V3 parameters')
-                require((source==2)==(kind==7) and (source!=2 or key==0) and
+                # Zoom (kind 10) has no key either: the mouse wheel drives it.
+                require((source==2)==(kind in (7,10)) and (source!=2 or key==0) and
                         (source!=1 or 272<=key<=276) and (source!=0 or 2<=key<=767) and
                         (kind!=1 or source==0), 'Invalid input source')
+                require(kind!=10 or sx>=10 and activation in (0,1), 'Invalid zoom')
                 require(kind!=8 or (lw>=256 and lh>=256 and lw<=x<=65535-lw and lh<=y<=65535-lh and sx>=10 and sy>=10), 'Invalid look region')
                 up,left,down,right,walk,walk_radius,suspend,drag,skill,cancel,cx,cy=values[19:] if header[1]=='4' else (0,)*12
                 directions=(up,left,down,right)
@@ -145,14 +147,16 @@ def parse_keymaps(output, identifier):
                 require(all(2<=k<=767 and k not in (60,61,62) for k in claims) and
                         len(set(claims))==len(claims) and not reserved.intersection(claims), 'Conflicting keyboard controls')
                 reserved.update(claims)
-                require((source,key) not in keys and 0<=x<=65535 and 0<=y<=65535 and hold in (0,1), 'Invalid binding')
-                keys.add((source,key));bindings.append({'id':f'point-{index}','evdev':key,'nx':x,'ny':y,
-                    'kind':('hold' if end in (0,2) else 'tap') if not kind else ('wasd','swipe','repeat','skill','macro','aim','mouse_touch','look','walk')[kind-1],
+                claim=(source,key) if kind!=10 else ('zoom',0)
+                require(claim not in keys and 0<=x<=65535 and 0<=y<=65535 and hold in (0,1), 'Invalid binding')
+                keys.add(claim);bindings.append({'id':f'point-{index}','evdev':key,'nx':x,'ny':y,
+                    'kind':('hold' if end in (0,2) else 'tap') if not kind else ('wasd','swipe','repeat','skill','macro','aim','mouse_touch','look','walk','zoom')[kind-1],
                     **({'end_nx':ex,'end_ny':ey,'duration_ms':duration,'repeat_count':repeats} if kind else {}),
                     **({'input_source':('keyboard','mouse','pointer')[source], 'end_mode':('legacy','release','hold')[end],
                         'radius':radius,'ramp_ms':ramp,'look_width':lw,'look_height':lh,'sensitivity_x':sx,'sensitivity_y':sy,
                         'invert_y':invert,'activation':('hold','capture','auto')[activation]} if header[1] in ('3','4') else {}),
-                    **(dict(zip(('up_key','left_key','down_key','right_key','walk_key','walk_radius','suspend_key','drag_shot','skill_mode','cancel_key','cancel_x','cancel_y'), values[19:])) if header[1]=='4' else {})})
+                    **(dict(zip(('up_key','left_key','down_key','right_key','walk_key','walk_radius','suspend_key','drag_shot','skill_mode','cancel_key','cancel_x','cancel_y'), values[19:])) if header[1]=='4' else {}),
+                    **({'zoom_trigger':('scroll','ctrl_scroll')[activation],'zoom_centre':('pointer','spot')[invert]} if kind==10 else {})})
             require(sum(b['kind']=='look' for b in bindings)<=1 and sum(b['kind']=='mouse_touch' for b in bindings)<=1, 'Duplicate pointer control')
             require(sum(b.get('drag_shot',0) for b in bindings)<=1, 'Duplicate drag shot control')
             require(not any(b['kind']=='aim' for b in bindings) or (1,272) not in keys, 'Conflicting Aim fire')

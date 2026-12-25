@@ -8,7 +8,7 @@ static void click(struct object *p,struct keymap_rect r) {
 }
 static void at(struct object *p,int x,int y) {click(p,(struct keymap_rect){x,y,1,1});}
 static int tool_row(struct keymap_overlay *f,int tool) {
-  for(int row=0;row<keymap_palette_count();++row)if(keymap_palette_tool(f,row)==tool)return row;
+  for(int row=0;row<keymap_palette_count(f);++row)if(keymap_palette_tool(f,row)==tool)return row;
   return -1;
 }
 static void click_row(struct object *p,struct keymap_overlay *f,int row) {
@@ -60,8 +60,8 @@ static void test_ui(int w,int h) {
   click(&pointer,l.save);assert(f.save_pending);f.save_pending=0;
   size_t n=(size_t)w*h;uint32_t *pixels=calloc(n+2,4);assert(pixels);
   pixels[0]=0x12345678;pixels[n+1]=0x87654321;
-  for(int page=0;page<2;++page)for(int row=0;row<keymap_palette_count();++row){
-    f.type_open=1;f.palette_more=page;f.palette_scroll=row;
+  for(int page=0;page<2;++page)for(int row=0;f.palette_more=page,row<keymap_palette_count(&f);++row){
+    f.type_open=1;f.palette_scroll=row;
     struct keymap_rect r=keymap_type_rect(&f,row);
     assert(r.x>=0&&r.y>=0&&r.x+r.w<=w&&r.y+r.h<=h);
     assert(keymap_type_hit(&f,r.x+2,r.y+2)==40+row);
@@ -197,7 +197,7 @@ static void test_availability_affordance(void) {
   keymap_property_action(&f,row,0);assert(q->activation==KEYMAP_CAMERA_AUTO);
   assert(strstr(keymap_property_label(&f,row,text,sizeof(text)),"always on"));
   keymap_property_action(&f,row,0);assert(!q->activation&&!keymap_property_enabled(&f,row));
-  int singletons[]={KEYMAP_LOOK,KEYMAP_MOUSE_TOUCH,KEYMAP_WALK};
+  int singletons[]={KEYMAP_LOOK,KEYMAP_MOUSE_TOUCH,KEYMAP_WALK,KEYMAP_ZOOM};
   for(unsigned i=0;i<sizeof(singletons)/sizeof(singletons[0]);++i){
     keymap_set_kind(q,singletons[i]);assert(!keymap_editor_can_clone(&f));
     keymap_editor_clone(&f);assert(f.model.count==1);
@@ -306,6 +306,74 @@ static void test_singletons(void) {
   /* A second Shoot falls back to asking for a key. */
   pick(&pointer,&f,KT_SHOOT);at(&pointer,500,300);
   assert(f.model.count==2&&!f.model.points[1].key&&f.binding_capture&&keymap_valid(&f.model,0));
+  free(f.history);
+}
+/* Zoom: one per game, under "More controls...", with no key to bind. */
+static void test_zoom(void) {
+  struct keymap_overlay f=fresh();char text[100];
+  struct object owner={.overlay=&f},pointer={.overlay_focus=&owner};
+  click(&pointer,keymap_layout(1000,700,0).add);assert(f.type_open&&tool_row(&f,KEYMAP_ZOOM)<0); /* not on the first page */
+  click_row(&pointer,&f,tool_row(&f,KT_MORE));assert(f.palette_more&&tool_row(&f,KEYMAP_ZOOM)>=0);
+  assert(!strcmp(keymap_tool_label(KEYMAP_ZOOM),"Zoom")&&!strcmp(keymap_tool_description(KEYMAP_ZOOM),"Mouse wheel pinches with two fingers"));
+  assert(!strcmp(keymap_tool_label(KT_FPS),"Starter: shooter")&&!strcmp(keymap_tool_label(KT_BACK),"< Back"));
+  for(int tool=0;tool<KT_COUNT;++tool)for(const char *c=keymap_tool_description(tool);*c;++c)assert(*c>=32&&*c<=126);
+  f.type_open=0;f.palette_more=0;
+  choose_type(&pointer,&f,KEYMAP_ZOOM);at(&pointer,300,400);
+  struct keymap_point *q=&f.model.points[0];
+  assert(f.model.count==1&&f.model.selected==0&&q->kind==KEYMAP_ZOOM&&q->source==KEYMAP_SOURCE_POINTER&&!q->key);
+  assert(q->sensitivity_x==100&&q->activation==KEYMAP_ZOOM_SCROLL&&q->invert_y==KEYMAP_ZOOM_AT_POINTER);
+  assert(q->nx==keymap_normalize(300,1000)&&q->ny==keymap_normalize(400,700));
+  assert(!f.binding_capture&&!f.status_error&&strstr(f.status,"Zoom added")&&keymap_valid(&f.model,1)&&keymap_editor_dirty(&f));
+  assert(!strcmp(keymap_control_name(q),"Zoom")&&!strcmp(keymap_point_label(q,text,sizeof(text)),"SCROLL"));
+  /* Its marker has no key label to click, and a double click asks for no key. */
+  assert(keymap_point_hit(&f.model,1000,700,300,400)==200);
+  at(&pointer,300,400);at(&pointer,300,400);assert(!f.binding_capture);
+  int fields[32],n=keymap_inspector_fields(&f,fields);
+  assert(n==3&&fields[0]==KP_ZOOM_TRIGGER&&fields[1]==KP_ZOOM_CENTRE&&fields[2]==KP_SENSX);
+  assert(!strcmp(keymap_property_label(&f,0,text,sizeof(text)),"Zoom with: Scroll"));
+  assert(!strcmp(keymap_property_label(&f,1,text,sizeof(text)),"Centre: mouse pointer"));
+  assert(!strcmp(keymap_property_label(&f,2,text,sizeof(text)),"- Zoom speed: 100% +"));
+  assert(strstr(keymap_editor_hint(&f,text,sizeof(text)),"where the mouse points"));
+  field(&pointer,&f,KP_ZOOM_TRIGGER,0);f.inspector_scroll=0;
+  assert(q->activation==KEYMAP_ZOOM_CTRL&&!strcmp(keymap_property_label(&f,0,text,sizeof(text)),"Zoom with: Ctrl + scroll"));
+  assert(!strcmp(keymap_point_label(q,text,sizeof(text)),"CTRL+SCROLL"));
+  field(&pointer,&f,KP_ZOOM_CENTRE,0);f.inspector_scroll=0;
+  assert(q->invert_y==KEYMAP_ZOOM_AT_SPOT&&!strcmp(keymap_property_label(&f,1,text,sizeof(text)),"Centre: this spot"));
+  assert(strstr(keymap_editor_hint(&f,text,sizeof(text)),"spot the zoom should centre on"));
+  field(&pointer,&f,KP_SENSX,1);assert(q->sensitivity_x==110);
+  field(&pointer,&f,KP_SENSX,-1);field(&pointer,&f,KP_SENSX,-1);assert(q->sensitivity_x==90);
+  for(int i=0;i<20;++i)field(&pointer,&f,KP_SENSX,-1);
+  assert(q->sensitivity_x==10&&keymap_valid(&f.model,1)); /* never below the saved minimum */
+  field(&pointer,&f,KP_SENSX,0);assert(f.numeric_capture);
+  press(&owner,4);press(&owner,11);press(&owner,11);press(&owner,28); /* types 300, Enter */
+  assert(!f.numeric_capture&&q->sensitivity_x==300);f.inspector_scroll=0;
+  field(&pointer,&f,KP_ZOOM_TRIGGER,0);field(&pointer,&f,KP_ZOOM_CENTRE,0);f.inspector_scroll=0;
+  assert(q->activation==KEYMAP_ZOOM_SCROLL&&q->invert_y==KEYMAP_ZOOM_AT_POINTER&&keymap_valid(&f.model,1));
+  /* A second Zoom is refused by name, and nothing is placed. */
+  f.model.selected=-1;pick(&pointer,&f,KEYMAP_ZOOM);
+  assert(!f.type_open&&!f.model.placing&&f.model.count==1&&f.model.selected==0);
+  assert(f.status_error&&!strcmp(f.status,"Only one Zoom per game; the existing one is selected"));
+  at(&pointer,600,600);assert(f.model.count==1);
+  f.model.selected=0;assert(!keymap_editor_can_clone(&f));keymap_editor_clone(&f);assert(f.model.count==1);
+  /* It lives beside Mouse touch and ordinary keys, and Try accepts it. */
+  choose_type(&pointer,&f,KEYMAP_MOUSE_TOUCH);at(&pointer,500,300);
+  choose_type(&pointer,&f,KEYMAP_BASIC);at(&pointer,500,500);
+  assert(keymap_editor_assign(&f,KEYMAP_SOURCE_KEY,44));f.binding_capture=0;
+  assert(f.model.count==3&&keymap_valid(&f.model,1));
+  for(int i=0;i<3;++i)assert(!keymap_control_problem(&f.model,i));
+  /* F6 on another control never makes a second Zoom. */
+  f.model.selected=2;
+  for(int i=0;i<12;++i){press(&owner,64);assert(keymap_valid(&f.model,0)&&f.model.points[2].kind!=KEYMAP_ZOOM);}
+  /* Paints with the palette page that holds it, and as a passive marker. */
+  uint32_t *pixels=calloc(1000*700,4);assert(pixels);
+  f.model.selected=0;keymap_editor_paint(pixels,1000,700,&f);premultiplied(pixels,1000*700);
+  f.type_open=1;f.palette_more=1;keymap_editor_paint(pixels,1000,700,&f);premultiplied(pixels,1000*700);
+  f.type_open=0;f.passive=1;keymap_hints_paint(pixels,1000,700,&f);premultiplied(pixels,1000*700);
+  free(pixels);
+  /* Delete removes it, and then a new one may be placed. */
+  f.passive=0;f.model.selected=0;press(&owner,111);
+  assert(f.model.count==2&&keymap_kind_index(&f.model,KEYMAP_ZOOM)<0);
+  choose_type(&pointer,&f,KEYMAP_ZOOM);at(&pointer,200,200);assert(f.model.count==3&&f.model.points[2].kind==KEYMAP_ZOOM);
   free(f.history);
 }
 static void test_double_click_tap(void) {
@@ -470,6 +538,7 @@ int main(int argc, char **argv) {
   test_authoring();
   test_escape_and_discard();
   test_singletons();
+  test_zoom();
   test_double_click_tap();
   test_second_joystick();
   test_messages_and_numbers();

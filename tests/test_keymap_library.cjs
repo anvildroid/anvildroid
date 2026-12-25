@@ -242,6 +242,35 @@ test('Scheme names share the backend 48 Unicode code point bound in responses an
   assert.equal(calls.length,sent);
 });
 
+test('Zoom chips read "Scroll Zoom" or "Ctrl + Scroll Zoom" and explain themselves in plain words',async()=>{
+  const {api,el,states}=setup();
+  const base={nx:20000,ny:30000,end_nx:36384,end_ny:30000,duration_ms:250,repeat_count:3,input_source:'pointer',end_mode:'legacy',radius:0,ramp_ms:0,
+    look_width:0,look_height:0,sensitivity_x:100,sensitivity_y:0,invert_y:0,activation:'hold',evdev:0,
+    up_key:0,left_key:0,down_key:0,right_key:0,walk_key:0,walk_radius:0,suspend_key:0,drag_shot:0,skill_mode:0,cancel_key:0,cancel_x:0,cancel_y:0};
+  const zoom={...base,kind:'zoom',zoom_trigger:'scroll',zoom_centre:'pointer'};
+  const show=async bindings=>{const r=report('default');r.profiles[0].bindings=bindings;states.profiles.set('default',r);await api.refresh();return chips(el('keymap-saved-list'));};
+  // Zoom and Mouse touch both have no key; they still sit side by side.
+  let shown=await show([zoom,{...base,kind:'mouse_touch'},{evdev:30,nx:100,ny:200,kind:'tap'}]);
+  assert.equal(shown.length,3);
+  assert.equal(shown[0].textContent.trim().replace(/\s+/g,' '),'Scroll Zoom');
+  assert.equal(shown[0].title,'Zoom · Scroll · the mouse wheel pinches with two fingers · zooms where the mouse points · speed 100%');
+  shown=await show([{...zoom,activation:'capture',zoom_trigger:'ctrl_scroll',invert_y:1,zoom_centre:'spot',sensitivity_x:250}]);
+  assert.equal(shown[0].textContent.trim().replace(/\s+/g,' '),'Ctrl + Scroll Zoom');
+  assert.equal(shown[0].title,'Zoom · Ctrl + Scroll · the mouse wheel pinches with two fingers · zooms around its spot on the game · speed 250%');
+  assert.doesNotMatch(shown[0].title,/\d{4,}|nx|ny/); // no coordinates
+  const r=report('default');r.profiles[0].bindings=[zoom];
+  for(const mutate of [b=>b.evdev=30,b=>b.input_source='keyboard',b=>b.sensitivity_x=9,b=>b.activation='auto',b=>b.zoom_trigger='ctrl_scroll',
+      b=>b.zoom_centre='spot',b=>delete b.zoom_trigger,b=>delete b.zoom_centre,b=>delete b.up_key,b=>b.kind='pinch']){
+    const bad=JSON.parse(JSON.stringify(r));bad.profiles[0].package='com.bad.zoom';mutate(bad.profiles[0].bindings[0]);
+    states.profiles.set('default',bad);await api.refresh();assert.doesNotMatch(el('keymap-saved-list').textContent,/com.bad.zoom/);
+  }
+  const twice=JSON.parse(JSON.stringify(r));twice.profiles[0].package='com.bad.zoom';twice.profiles[0].bindings.push({...zoom});
+  states.profiles.set('default',twice);await api.refresh();assert.doesNotMatch(el('keymap-saved-list').textContent,/com.bad.zoom/);
+  // The zoom names belong to Zoom alone.
+  const stray=JSON.parse(JSON.stringify(r));stray.profiles[0].package='com.bad.zoom';stray.profiles[0].bindings=[{...base,kind:'mouse_touch',zoom_trigger:'scroll',zoom_centre:'pointer'}];
+  states.profiles.set('default',stray);await api.refresh();assert.doesNotMatch(el('keymap-saved-list').textContent,/com.bad.zoom/);
+});
+
 test('V4 custom directions, walk modifier, suspend, skill cancel and pointer walk validate',async()=>{
   const {api,el,states}=setup();
   const base={nx:32768,ny:32768,end_nx:40000,end_ny:40000,duration_ms:250,repeat_count:1,input_source:'keyboard',end_mode:'release',radius:8192,ramp_ms:80,

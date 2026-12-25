@@ -101,6 +101,35 @@ int main(void){
     assert(read(fd,original,sizeof(original))==(long)strlen(text));close(fd);
     assert(!strcmp(original,text));assert(!unlinkat(dir,"com.game.test",0));
   }
+  /* Zoom is a V4 row of kind 10 with no key. It round-trips with its three
+   * reused fields, sits beside Mouse touch, and stays one per profile. */
+  struct keymap_model z={.count=2,.selected=-1};
+  z.points[0]=(struct keymap_point){.nx=20000,.ny=30000};keymap_set_kind(&z.points[0],KEYMAP_ZOOM);
+  z.points[0].sensitivity_x=150;z.points[0].activation=KEYMAP_ZOOM_CTRL;z.points[0].invert_y=KEYMAP_ZOOM_AT_SPOT;
+  z.points[1]=(struct keymap_point){.nx=32768,.ny=32768};keymap_set_kind(&z.points[1],KEYMAP_MOUSE_TOUCH);
+  assert(keymap_valid(&z,1));
+  char zoom_wire[512];int zoom_size=keymap_profile_format(zoom_wire,sizeof(zoom_wire),"com.game.test","r-one",&z);
+  assert(zoom_size>0&&!strncmp(zoom_wire,"ANVIL_KEYMAP 4 r-one com.game.test 2\n"
+    "0 20000 30000 0 10 36384 30000 250 3 2 0 0 0 0 0 150 0 1 1 0 0 0 0 0 0 0 0 0 0 0 0\n",119));
+  assert(keymap_profile_parse(zoom_wire,zoom_size,"com.game.test","r-one",&loaded));
+  assert(loaded.count==2&&!memcmp(z.points,loaded.points,2*sizeof(z.points[0])));
+  const char *zoom_ok="ANVIL_KEYMAP 4 r-one com.game.test 1\n0 100 200 0 10 0 0 250 3 2 0 0 0 0 0 100 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n";
+  assert(keymap_profile_parse(zoom_ok,(int)strlen(zoom_ok),"com.game.test","r-one",&loaded)&&loaded.points[0].kind==KEYMAP_ZOOM);
+  const char *zoom_bad[]={
+    /* a key, a keyboard source, no speed, automatic mode, a V3 file, kind 11, two Zooms */
+    "ANVIL_KEYMAP 4 r-one com.game.test 1\n30 100 200 0 10 0 0 250 3 2 0 0 0 0 0 100 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
+    "ANVIL_KEYMAP 4 r-one com.game.test 1\n30 100 200 0 10 0 0 250 3 0 0 0 0 0 0 100 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
+    "ANVIL_KEYMAP 4 r-one com.game.test 1\n0 100 200 0 10 0 0 250 3 2 0 0 0 0 0 9 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
+    "ANVIL_KEYMAP 4 r-one com.game.test 1\n0 100 200 0 10 0 0 250 3 2 0 0 0 0 0 100 0 0 2 0 0 0 0 0 0 0 0 0 0 0 0\n",
+    "ANVIL_KEYMAP 3 r-one com.game.test 1\n0 100 200 0 10 0 0 250 3 2 0 0 0 0 0 100 0 0 0\n",
+    "ANVIL_KEYMAP 4 r-one com.game.test 1\n0 100 200 0 11 0 0 250 3 2 0 0 0 0 0 100 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
+    "ANVIL_KEYMAP 4 r-one com.game.test 2\n0 100 200 0 10 0 0 250 3 2 0 0 0 0 0 100 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n"
+      "0 300 400 0 10 0 0 250 3 2 0 0 0 0 0 100 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n"};
+  for(unsigned i=0;i<sizeof(zoom_bad)/sizeof(*zoom_bad);++i)
+    assert(!keymap_profile_parse(zoom_bad[i],(int)strlen(zoom_bad[i]),"com.game.test","r-one",&loaded));
+  /* Changing a Zoom into another control drops the wheel settings. */
+  keymap_set_kind(&z.points[0],KEYMAP_BASIC);
+  assert(z.points[0].source==KEYMAP_SOURCE_KEY&&!z.points[0].sensitivity_x&&!z.points[0].activation&&!z.points[0].invert_y);
   char wire[KEYMAP_PROFILE_LIMIT+1];int wire_size=keymap_profile_format(wire,sizeof(wire),"com.game.test","r-one",&m);
   assert(wire_size>0&&keymap_profile_parse(wire,wire_size,"com.game.test","r-one",&loaded));
   wire[wire_size-1]=' ';assert(!keymap_profile_parse(wire,wire_size,"com.game.test","r-one",&loaded));
