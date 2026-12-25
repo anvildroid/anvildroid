@@ -167,6 +167,7 @@
 #page-controls .controls-key-chips { gap: 6px 10px; }
 #page-controls .controls-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; }
 #page-controls .controls-chip-kind { color: var(--text-secondary); font-size: var(--font-sm); white-space: nowrap; }
+#page-controls .controls-chip-label { font-size: var(--font-sm); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 /* Empty state: the three steps and the in-game shortcuts. */
 #page-controls .controls-steps { display: grid; gap: 10px; max-width: 520px; margin: 16px auto; padding: 0 0 0 24px; text-align: left; }
 #page-controls .controls-steps li::marker { color: var(--accent-text); font-weight: 700; }

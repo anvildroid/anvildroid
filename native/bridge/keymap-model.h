@@ -3,6 +3,16 @@
 #include <stdint.h>
 #define KEYMAP_POINTS 64
 #define KEYMAP_PROFILE_LIMIT 16384
+/* An optional name per control ("Jump"): at most 12 characters of printable
+ * ASCII (32-126), the only glyphs the in-window font has. The buffer is 16
+ * bytes so the struct has no padding, and every byte after the text is zero:
+ * whole points can still be compared with memcmp. */
+#define KEYMAP_LABEL_MAX 12
+#define KEYMAP_LABEL_SIZE 16
+/* Play-time key hints: percent of their designed strength. 100 is the look
+ * every profile had before the setting existed. */
+#define KEYMAP_HINT_OPACITY_MIN 10
+#define KEYMAP_HINT_OPACITY_DEFAULT 100
 struct keymap_point {
   int key, nx, ny, hold;
   int kind, ex, ey, duration, repeats;
@@ -10,10 +20,14 @@ struct keymap_point {
   int sensitivity_x, sensitivity_y, invert_y, activation;
   int up_key, left_key, down_key, right_key, walk_key, walk_radius;
   int suspend_key, drag_shot, skill_mode, cancel_key, cancel_x, cancel_y;
+  char label[KEYMAP_LABEL_SIZE];
 };
 struct keymap_model {
   struct keymap_point points[KEYMAP_POINTS];
   int count, selected, placing, dirty, error;
+  /* 0 (a zeroed model) and 100 both mean the default; otherwise 10-99.
+   * Read it with keymap_model_hint_opacity(). */
+  int hint_opacity;
 };
 
 enum { KEYMAP_BASIC, KEYMAP_DPAD, KEYMAP_SWIPE, KEYMAP_REPEAT,
@@ -53,11 +67,98 @@ static int keymap_key_reservations(const struct keymap_point *p,int keys[8]) {
   if(p->cancel_key)keys[n++]=p->cancel_key;
   return n;
 }
+/* Labels are untrusted text: they come from a profile file and are shown by
+ * the bridge and by the desktop app. Length of a storable label, or -1. */
+static int keymap_label_length(const char *text) {
+  int n=0;
+  if(!text)return -1;
+  for(;text[n];++n) {
+    unsigned char c=(unsigned char)text[n];
+    if(n==KEYMAP_LABEL_MAX||c<32||c>126)return -1;
+  }
+  return n;
+}
+static int keymap_point_text_valid(const struct keymap_point *p) {
+  int n=0;
+  while(n<KEYMAP_LABEL_SIZE&&p->label[n]) {
+    unsigned char c=(unsigned char)p->label[n];
+    if(c<32||c>126)return 0;
+    ++n;
+  }
+  if(n>KEYMAP_LABEL_MAX)return 0;
+  for(int i=n;i<KEYMAP_LABEL_SIZE;++i)if(p->label[i])return 0;
+  return 1;
+}
+/* The control's label, "" when it has none. Always NUL-terminated. */
+static __attribute__((unused)) const char *keymap_point_text(const struct keymap_point *p) {
+  return p&&keymap_point_text_valid(p)?p->label:"";
+}
+/* Store a label (NULL or "" clears it). Refuses, changing nothing, text that
+ * is too long or has a character outside ASCII 32-126. */
+static int keymap_point_set_text(struct keymap_point *p,const char *text) {
+  int n=keymap_label_length(text?text:"");
+  if(!p||n<0)return 0;
+  char next[KEYMAP_LABEL_SIZE]={0};
+  for(int i=0;i<n;++i)next[i]=text[i];
+  for(int i=0;i<KEYMAP_LABEL_SIZE;++i)p->label[i]=next[i];
+  return 1;
+}
+static __attribute__((unused)) const char *keymap_model_label(const struct keymap_model *m,int index) {
+  return m&&index>=0&&index<m->count?keymap_point_text(&m->points[index]):"";
+}
+static __attribute__((unused)) int keymap_model_set_label(struct keymap_model *m,int index,const char *text) {
+  if(!m||index<0||index>=m->count)return 0;
+  struct keymap_point old=m->points[index];
+  if(!keymap_point_set_text(&m->points[index],text))return 0;
+  for(int i=0;i<KEYMAP_LABEL_SIZE;++i)if(old.label[i]!=m->points[index].label[i])m->dirty=1;
+  return 1;
+}
+static int keymap_model_hint_opacity(const struct keymap_model *m) {
+  return m&&m->hint_opacity>=KEYMAP_HINT_OPACITY_MIN&&m->hint_opacity<KEYMAP_HINT_OPACITY_DEFAULT?
+    m->hint_opacity:KEYMAP_HINT_OPACITY_DEFAULT;
+}
+/* Percent 10-100; anything else is refused and changes nothing. */
+static __attribute__((unused)) int keymap_model_set_hint_opacity(struct keymap_model *m,int percent) {
+  if(!m||percent<KEYMAP_HINT_OPACITY_MIN||percent>KEYMAP_HINT_OPACITY_DEFAULT)return 0;
+  if(percent!=keymap_model_hint_opacity(m))m->dirty=1;
+  m->hint_opacity=percent==KEYMAP_HINT_OPACITY_DEFAULT?0:percent;
+  return 1;
+}
+/* One premultiplied ARGB hint pixel at the given opacity; 100 returns it
+ * unchanged, so the default draws exactly what it always drew. */
+static __attribute__((unused)) uint32_t keymap_hint_pixel(uint32_t argb,int percent) {
+  if(percent>=KEYMAP_HINT_OPACITY_DEFAULT)return argb;
+  if(percent<KEYMAP_HINT_OPACITY_MIN)percent=KEYMAP_HINT_OPACITY_MIN;
+  uint32_t out=0;
+  for(int shift=0;shift<32;shift+=8)
+    out|=((((argb>>shift)&255u)*(uint32_t)percent+50u)/100u)<<shift;
+  return out;
+}
+/* True when the profile needs the V5 file format (a label or a hint opacity
+ * other than the default). Everything else is still written as V4. */
+static __attribute__((unused)) int keymap_model_extended(const struct keymap_model *m) {
+  if(keymap_model_hint_opacity(m)!=KEYMAP_HINT_OPACITY_DEFAULT)return 1;
+  for(int i=0;i<m->count;++i)if(m->points[i].label[0])return 1;
+  return 0;
+}
+/* Everything a profile stores: controls with their labels, and the opacity. */
+static __attribute__((unused)) int keymap_model_same(const struct keymap_model *a,const struct keymap_model *b) {
+  if(a->count!=b->count||keymap_model_hint_opacity(a)!=keymap_model_hint_opacity(b))return 0;
+  for(int i=0;i<a->count;++i) {
+    const unsigned char *x=(const unsigned char *)&a->points[i],*y=(const unsigned char *)&b->points[i];
+    for(unsigned long n=0;n<sizeof(a->points[i]);++n)if(x[n]!=y[n])return 0;
+  }
+  return 1;
+}
 static int keymap_valid(const struct keymap_model *m, int assigned) {
   if (!m || m->count < 0 || m->count > KEYMAP_POINTS)
     return 0;
+  if (m->hint_opacity && (m->hint_opacity < KEYMAP_HINT_OPACITY_MIN ||
+                          m->hint_opacity > KEYMAP_HINT_OPACITY_DEFAULT))
+    return 0;
   for (int i = 0; i < m->count; ++i) {
     const struct keymap_point *p = &m->points[i];
+    if (!keymap_point_text_valid(p)) return 0;
     if (p->key < 0 || p->key > 767 || (assigned && !p->key && p->source!=KEYMAP_SOURCE_POINTER) || p->key == 1 ||
         (p->source==KEYMAP_SOURCE_KEY && p->key && !keymap_keyboard_key(p->key)) ||
         p->nx < 0 || p->nx > 65535 || p->ny < 0 || p->ny > 65535 ||

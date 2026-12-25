@@ -1071,7 +1071,7 @@ def prepare_imported_profiles(data, identifier):
                         scheme['profile'] = keymap._scheme_profile(' '.join(parts) + separator + rows, identifier, package)
                     text = json.dumps(state, ensure_ascii=True, separators=(',', ':'))
                 else:
-                    match = re.match(r'\AANVIL_KEYMAP[ \t]+[1-4][ \t]+(default|existing)[ \t]+', text)
+                    match = re.match(r'\AANVIL_KEYMAP[ \t]+[1-5][ \t]+(default|existing)[ \t]+', text)
                     if not match: raise RuntimeError('Invalid imported keymap scope')
                     keymap._scheme_profile(text, match[1], name)
                     header, separator, rows = text.partition('\n')

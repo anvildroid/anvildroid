@@ -65,6 +65,35 @@ class SchemePlanTests(unittest.TestCase):
             with self.assertRaises((RuntimeError, ValueError)):
                 keymap._scheme_plan(request('import', revision=report['revision'], content=json.dumps(dict(envelope, **change))), ACTIVE, '')
 
+    def test_labelled_profile_survives_clone_select_export_and_import(self):
+        row = '30 100 200 0 0 0 0 50 1 0 1' + ' 0' * 20 + '\n'
+        labelled = f'ANVIL_KEYMAP 5 default {PKG} 2\n' + row + row.replace('30 ', '57 ', 1) + 'hints 60\nlabel 1 4a756d70\n'
+        report, _, _ = keymap._scheme_plan(request(), labelled, '')
+        # The extra lines are not controls: the count comes from the header.
+        self.assertEqual(report['schemes'][0]['binding_count'], 2)
+        self.assertEqual((report['hint_opacity'], [b['label'] for b in report['bindings']]), (60, ['', 'Jump']))
+        clone, active, metadata = keymap._scheme_plan(request('clone', 'default', 'Copy', report['revision']), labelled, '')
+        self.assertEqual((active, clone['schemes'][1]['binding_count']), (labelled, 2))
+        self.assertEqual(json.loads(metadata)['schemes'][1]['profile'], labelled)
+        exported, _, _ = keymap._scheme_plan(request('export', 'default', revision=report['revision']), labelled, '')
+        envelope = json.loads(exported['content'])
+        self.assertEqual(envelope['profile'], labelled)
+        # Imported into another device and app: only the header scope changes.
+        other = 'r-' + 'a' * 32
+        foreign = dict(envelope, profile=labelled.replace(f'default {PKG}', f'{other} com.other.game'))
+        imported, _, metadata = keymap._scheme_plan(request('import', name='In', revision=report['revision'], content=json.dumps(foreign)), labelled, '')
+        self.assertEqual(json.loads(metadata)['schemes'][1]['profile'], labelled)
+        self.assertEqual(imported['schemes'][1]['binding_count'], 2)
+        plain, _, _ = keymap._scheme_plan(request(), ACTIVE, '')
+        self.assertEqual((plain['hint_opacity'], plain['bindings'][0]['label']), (100, ''))
+        for broken in (labelled + 'label 1 4a\n', labelled.replace('4a756d70', '4a756d7'), labelled.replace('hints 60', 'hints 600'),
+                       labelled.replace('4a756d70', '3c0a3e'), labelled.replace('ANVIL_KEYMAP 5', 'ANVIL_KEYMAP 4'),
+                       labelled.replace('label 1 4a756d70', 'label 1 $(reboot)')):
+            with self.assertRaises((RuntimeError, ValueError)):
+                keymap._scheme_plan(request('import', revision=report['revision'], content=json.dumps(dict(envelope, profile=broken))), labelled, '')
+            with self.assertRaises((RuntimeError, ValueError)):
+                keymap._scheme_plan(request(), broken, '')
+
     def test_scheme_limits_and_corrupt_metadata_preserved(self):
         active, metadata = ACTIVE, ''
         for i in range(15):

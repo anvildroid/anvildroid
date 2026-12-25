@@ -100,6 +100,110 @@ def zoom_corpus():
     return corpus
 
 
+def label_corpus():
+    """V5: V4 rows followed by "hints" and "label" lines. Named cases with the
+    expected verdict, then 600 seeded mutations of valid V5 profiles (one
+    byte changed, removed, doubled, or one line dropped, repeated or moved)."""
+    row_a = '30 100 200 0 0 0 0 50 1 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n'
+    row_b = '57 300 400 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n'
+    zoom = '0 20000 30000 0 10 36384 30000 250 3 2 0 0 0 0 0 100 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n'
+    v5 = 'ANVIL_KEYMAP 5 r-one com.game.test 2\n' + row_a + row_b
+    v4 = v5.replace('ANVIL_KEYMAP 5', 'ANVIL_KEYMAP 4')
+    eleven = ('ANVIL_KEYMAP 5 r-one com.game.test 11\n' +
+              ''.join(row_a.replace('30 ', f'{30 + n} ', 1) for n in range(11)))
+    full = ('ANVIL_KEYMAP 5 r-one com.game.test 64\n' +
+            ''.join(f'{100 + n} 65535 65535 0 2 65535 65535 5000 20' + ' 0' * 22 + '\n' for n in range(64)))
+    good = (
+        v5 + 'hints 60\nlabel 0 4a756d70\nlabel 1 52656c6f6164\n',
+        v5 + 'hints 10\n', v5 + 'hints 99\n', v5 + 'hints 100\n',
+        v5 + 'label 0 4a756d70\n', v5 + 'label 1 4a756d70\n',
+        v5 + 'label 0 20\n', v5 + 'label 0 7e\n', v5 + 'label 0 202020202020202020202020\n',
+        v5 + 'label 0 3c623e2622273b24287829\n',           # <b>&"';$(x)
+        v5 + 'label 0 454e44\n', v5 + 'label 0 424547494e\n',  # the words END and BEGIN
+        v5 + 'hints 100\nlabel 1 41\n',
+        'ANVIL_KEYMAP 5 r-one com.game.test 0\nhints 50\n',
+        'ANVIL_KEYMAP 5 r-one com.game.test 1\n' + zoom + 'label 0 5a6f6f6d\n',
+        'ANVIL_KEYMAP\t5 r-one com.game.test 2\r\n' + row_a.replace('\n', '\r\n') + row_b + 'hints 60\n',
+        eleven + 'label 9 41\nlabel 10 42\n',
+        full + 'hints 10\n' + ''.join(f'label {n} ' + '7e' * 12 + '\n' for n in range(64)),
+    )
+    bad = (
+        v5, 'ANVIL_KEYMAP 5 r-one com.game.test 0\n',       # V5 without extras
+        v4 + 'hints 60\n', v4 + 'label 0 41\n',             # new lines in a V4 file
+        v5.replace('ANVIL_KEYMAP 5', 'ANVIL_KEYMAP 3') + 'hints 60\n',
+        v5.replace('ANVIL_KEYMAP 5', 'ANVIL_KEYMAP 6') + 'hints 60\n',
+        v5.replace('ANVIL_KEYMAP 5', 'ANVIL_KEYMAP 05') + 'hints 60\n',
+        'ANVIL_KEYMAP 5 r-one com.game.test 0\nlabel 0 41\n',
+        'ANVIL_KEYMAP 5 r-one com.game.test 1\n30 100 200 1\nlabel 0 41\n',
+        'ANVIL_KEYMAP 5 r-one com.game.test 2\n' + row_a + row_a + 'label 0 41\n',
+        'ANVIL_KEYMAP 5 r-one com.game.test 2\n' + row_a + 'label 0 41\n' + row_b,
+        'ANVIL_KEYMAP 5 r-one com.game.test 3\n' + row_a + row_b + 'hints 60\n',
+        v5 + 'label 0 41\n' + row_a, v5 + row_a,
+        # opacity out of range or misspelt
+        v5 + 'hints 9\n', v5 + 'hints 101\n', v5 + 'hints 0\n', v5 + 'hints 050\n', v5 + 'hints 1000\n',
+        v5 + 'hints 65536\n', v5 + 'hints\n', v5 + 'hints \n', v5 + 'hints 60 \n', v5 + 'hints  60\n',
+        v5 + ' hints 60\n', v5 + 'hints\t60\n', v5 + 'hints 60\r\n', v5 + 'hints 60', v5 + 'hints -60\n',
+        v5 + 'hints +60\n', v5 + 'hints 6o\n', v5 + 'hints 60.0\n', v5 + 'HINTS 60\n', v5 + 'hint 60\n',
+        v5 + 'hints 60\nhints 60\n', v5 + 'hints 60\nhints 70\n', v5 + 'label 0 41\nhints 60\n',
+        v5 + 'hints 60\n\n', v5 + '\nhints 60\n', v5 + 'hints 60\n \n',
+        # label index out of range, repeated or out of order
+        v5 + 'label 2 41\n', v5 + 'label 64 41\n', v5 + 'label 99 41\n', v5 + 'label 100 41\n',
+        v5 + 'label 00 41\n', v5 + 'label 01 41\n', v5 + 'label -1 41\n', v5 + 'label +1 41\n',
+        v5 + 'label 1x 41\n', v5 + 'label  41\n',
+        v5 + 'label 0 41\nlabel 0 41\n', v5 + 'label 0 41\nlabel 0 42\n', v5 + 'label 1 41\nlabel 0 42\n',
+        eleven + 'label 10 41\nlabel 9 42\n', eleven + 'label 11 41\n',
+        # bad encodings and over-long labels
+        v5 + 'label 0\n', v5 + 'label 0 \n', v5 + 'label 0 4\n', v5 + 'label 0 414\n', v5 + 'label 0 4A\n',
+        v5 + 'label 0 4g\n', v5 + 'label 0 0x41\n', v5 + 'label 0 %41\n', v5 + 'label 0 Jump\n',
+        v5 + 'label 0 1f\n', v5 + 'label 0 7f\n', v5 + 'label 0 0a\n', v5 + 'label 0 0d\n', v5 + 'label 0 00\n',
+        v5 + 'label 0 09\n', v5 + 'label 0 80\n', v5 + 'label 0 c3a9\n', v5 + 'label 0 ff\n', v5 + 'label 0 411b\n',
+        v5 + 'label 0 ' + '41' * 13 + '\n', v5 + 'label 0 ' + '41' * 12 + '4\n', v5 + 'label 0 ' + '41' * 64 + '\n',
+        v5 + 'label 0 41 \n', v5 + 'label 0 41 42\n', v5 + 'label  0 41\n', v5 + 'label 0  41\n',
+        v5 + 'label\t0 41\n', v5 + 'label 0\t41\n', v5 + ' label 0 41\n', v5 + 'label 0 41\r\n', v5 + 'label 0 41',
+        v5 + 'LABEL 0 41\n', v5 + 'name 0 41\n', v5 + 'label 0 41\nEND\n', v5 + 'label 0 41\nBEGIN\n',
+        v5 + 'label 0 41\n\n', v5 + 'label 0 4\u00e9\n', v5 + 'label 0 41\x7f\n',
+        full + ''.join(f'label {n} ' + '7e' * 12 + '\n' for n in range(64)) + 'label 64 41\n',
+        full + 'hints 10\n' + ' ' * 16384,
+    )
+    generator = random.Random(5)
+    seeds = [text for text in good if len(text) < 2000]
+    mutated = []
+    for index in range(600):
+        text = generator.choice(seeds)
+        # The header is left alone (the probe is bound to one package); most
+        # changes land after the first row, where the new lines are.
+        first = text.index('\n') + 1
+        tail = text.index('\n', first)
+        choice = index % 6
+        if choice < 3:
+            at = generator.randrange(tail if index % 5 else first, len(text))
+            replacement = generator.choice('0123456789abcdefg lh\n\r\tAZ~-')
+            text = (text[:at] + replacement + text[at + 1:] if choice == 0 else
+                    text[:at] + text[at + 1:] if choice == 1 else text[:at] + text[at] + text[at:])
+        else:
+            lines = text.splitlines(keepends=True)
+            at = generator.randrange(1, len(lines))
+            if choice == 3:
+                del lines[at]
+            elif choice == 4:
+                lines.insert(at, lines[at])
+            else:
+                lines.insert(generator.randrange(1, len(lines)), lines.pop(at))
+            text = ''.join(lines)
+        mutated.append(text)
+    return good, bad, mutated
+
+
+def understood(text):
+    """The opacity and labels the Python parser reports, in the probe's format."""
+    result = worker.parse_keymaps('BEGIN\n' + text + 'END\n', 'r-one')
+    if result['invalid_count'] or len(result['profiles']) != 1:
+        return None
+    profile = result['profiles'][0]
+    return f"hints {profile['hint_opacity']}\n" + ''.join(
+        f"label {index} {binding['label']}\n" for index, binding in enumerate(profile['bindings']) if binding['label'])
+
+
 LEGACY_VALID = (
     'ANVIL_KEYMAP 1 r-one com.game.test 1\n30 100 200 1\n',
     'ANVIL_KEYMAP\t1 r-one com.game.test 1\r\n000000000000030 100 200 1\r\n',
@@ -151,6 +255,26 @@ def main():
                 failures.append(f'Zoom case {index}: expected accepted={expected}, profile={zooms[index]!r}')
         print(f'Compared {len(zooms)} deterministic Zoom profiles '
               f'({zoom_accepted} accepted, {len(zooms) - zoom_accepted} rejected)')
+        good, bad, mutated = label_corpus()
+        if (len(good), len(bad), len(mutated)) != (18, 95, 600):
+            raise RuntimeError('The deterministic label corpus size changed')
+        label_accepted = 0
+        for name, cases, expected in (('valid', good, True), ('invalid', bad, False), ('mutated', mutated, None)):
+            for index, text in enumerate(cases):
+                native = subprocess.run([str(probe)], input=text.encode(), check=False, capture_output=True, timeout=5)
+                if native.returncode not in (0, 1):
+                    raise RuntimeError(f'Native probe failed ({native.returncode}): {native.stderr!r}')
+                python = understood(text)
+                label_accepted += int(native.returncode == 0)
+                if (native.returncode == 0) != (python is not None) or (expected is not None and (python is not None) != expected):
+                    failures.append(f'Label {name} case {index}: native={native.returncode == 0}, '
+                                    f'python={python is not None}, expected={expected}, profile={text!r}')
+                # Both parsers must also read the same labels and opacity.
+                elif python is not None and native.stdout.decode() != python:
+                    failures.append(f'Label {name} case {index}: native read {native.stdout!r}, python read {python!r}')
+        total = len(good) + len(bad) + len(mutated)
+        print(f'Compared {total} deterministic V5 label and opacity profiles '
+              f'({label_accepted} accepted, {total - label_accepted} rejected)')
         for index, text in enumerate(LEGACY_VALID):
             native, python = compare(probe, text)
             if not native or not python:

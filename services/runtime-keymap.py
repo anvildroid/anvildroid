@@ -99,29 +99,41 @@ def parse_keymaps(output, identifier):
             require(block.endswith('END\n') and not re.search(r'[^\t\r\n\x20-\x7e]',block), 'Invalid keymap text')
             lines=block.split('\n')[:-1]; header=lines[0].split()
             require(re.fullmatch(r'ANVIL_KEYMAP[ \t]+[^\r\n]+\r?', lines[0]), 'Invalid keymap header')
-            require(len(header)==5 and header[0]=='ANVIL_KEYMAP' and header[1] in ('1','2','3','4') and header[2]==identifier, 'Invalid keymap scope')
+            require(len(header)==5 and header[0]=='ANVIL_KEYMAP' and header[1] in ('1','2','3','4','5') and header[2]==identifier, 'Invalid keymap scope')
             require(re.fullmatch(r'[0-9]{1,15}',header[4]), 'Invalid keymap count')
             package=header[3]; count=int(header[4])
             require(re.fullmatch(r'[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+',package) and len(package)<=240 and 0<=count<=64, 'Invalid keymap')
             require(len(block.rsplit('END',1)[0].encode()) <= 16384, 'Keymap profile exceeds limit')
-            require(len(lines)==count+2 and lines[-1]=='END', 'Incomplete keymap')
+            # V5 is V4 rows plus exact trailing lines: "hints <percent>" (first,
+            # once) and "label <row> <hex>" (rows strictly increasing).
+            extended=header[1]=='5'; version='4' if extended else header[1]
+            extras=lines[1+count:-1] if extended else []
+            require(len(lines)==count+2+len(extras) and lines[-1]=='END' and
+                    (not extended or 1<=len(extras)<=count+1), 'Incomplete keymap')
             require(package not in packages, 'Duplicate keymap package')
+            labels={};opacity=100;last=-1
+            for position,line in enumerate(extras):
+                hint=re.fullmatch(r'hints (100|[1-9][0-9])',line) if position==0 else None
+                if hint: opacity=int(hint[1]); continue
+                label=re.fullmatch(r'label (0|[1-9][0-9]?) ((?:[2-6][0-9a-f]|7[0-9a-e]){1,12})',line)
+                require(label and last<int(label[1])<count, 'Invalid control label')
+                last=int(label[1]);labels[last]=bytes.fromhex(label[2]).decode('ascii')
             bindings=[];keys=set();reserved=set()
-            for index,line in enumerate(lines[1:-1]):
+            for index,line in enumerate(lines[1:1+count]):
                 require(re.fullmatch(r'[ \t]*[0-9]+(?:[ \t]+[0-9]+)*[ \t]*\r?',line), 'Invalid decimal binding')
                 tokens=line.split()
                 require(all(len(token)<=15 for token in tokens), 'Invalid decimal width')
                 values=list(map(int,tokens))
                 require(all(value<=65535 for value in values), 'Invalid decimal bound')
-                require(len(values)=={'1':4,'2':9,'3':19,'4':31}[header[1]], 'Invalid binding fields')
+                require(len(values)=={'1':4,'2':9,'3':19,'4':31}[version], 'Invalid binding fields')
                 key,x,y,hold=values[:4]
-                kind,ex,ey,duration,repeats=values[4:9] if header[1]!='1' else (0,0,0,0,0)
-                require(0<=kind<=({'1':0,'2':6,'3':8,'4':10}[header[1]]) and 0<=ex<=65535 and 0<=ey<=65535 and
+                kind,ex,ey,duration,repeats=values[4:9] if version!='1' else (0,0,0,0,0)
+                require(0<=kind<=({'1':0,'2':6,'3':8,'4':10}[version]) and 0<=ex<=65535 and 0<=ey<=65535 and
                         0<=duration<=5000 and 0<=repeats<=20 and
                         (kind==0 or 50<=duration<=5000 and 1<=repeats<=20) and
                         (kind!=5 or duration*repeats*2<=10000) and
-                        (kind!=1 or header[1]=='4' or key==17), 'Invalid advanced control')
-                source,end,radius,ramp,lw,lh,sx,sy,invert,activation=values[9:19] if header[1] in ('3','4') else (0,)*10
+                        (kind!=1 or version=='4' or key==17), 'Invalid advanced control')
+                source,end,radius,ramp,lw,lh,sx,sy,invert,activation=values[9:19] if version in ('3','4') else (0,)*10
                 require(source in (0,1,2) and end in (0,1,2) and (radius==0 or 256<=radius<=32767) and
                         0<=ramp<=1000 and 0<=lw<=32767 and 0<=lh<=32767 and 0<=sx<=1000 and 0<=sy<=1000 and
                         invert in (0,1) and activation in (0,1,2) and
@@ -132,7 +144,7 @@ def parse_keymaps(output, identifier):
                         (kind!=1 or source==0), 'Invalid input source')
                 require(kind!=10 or sx>=10 and activation in (0,1), 'Invalid zoom')
                 require(kind!=8 or (lw>=256 and lh>=256 and lw<=x<=65535-lw and lh<=y<=65535-lh and sx>=10 and sy>=10), 'Invalid look region')
-                up,left,down,right,walk,walk_radius,suspend,drag,skill,cancel,cx,cy=values[19:] if header[1]=='4' else (0,)*12
+                up,left,down,right,walk,walk_radius,suspend,drag,skill,cancel,cx,cy=values[19:] if version=='4' else (0,)*12
                 directions=(up,left,down,right)
                 require(not any(directions) or kind==1 and all(directions), 'Invalid movement keys')
                 require(kind!=1 or key==(up or 17), 'Invalid movement trigger')
@@ -149,19 +161,19 @@ def parse_keymaps(output, identifier):
                 reserved.update(claims)
                 claim=(source,key) if kind!=10 else ('zoom',0)
                 require(claim not in keys and 0<=x<=65535 and 0<=y<=65535 and hold in (0,1), 'Invalid binding')
-                keys.add(claim);bindings.append({'id':f'point-{index}','evdev':key,'nx':x,'ny':y,
+                keys.add(claim);bindings.append({'id':f'point-{index}','evdev':key,'nx':x,'ny':y,'label':labels.get(index,''),
                     'kind':('hold' if end in (0,2) else 'tap') if not kind else ('wasd','swipe','repeat','skill','macro','aim','mouse_touch','look','walk','zoom')[kind-1],
                     **({'end_nx':ex,'end_ny':ey,'duration_ms':duration,'repeat_count':repeats} if kind else {}),
                     **({'input_source':('keyboard','mouse','pointer')[source], 'end_mode':('legacy','release','hold')[end],
                         'radius':radius,'ramp_ms':ramp,'look_width':lw,'look_height':lh,'sensitivity_x':sx,'sensitivity_y':sy,
-                        'invert_y':invert,'activation':('hold','capture','auto')[activation]} if header[1] in ('3','4') else {}),
-                    **(dict(zip(('up_key','left_key','down_key','right_key','walk_key','walk_radius','suspend_key','drag_shot','skill_mode','cancel_key','cancel_x','cancel_y'), values[19:])) if header[1]=='4' else {}),
+                        'invert_y':invert,'activation':('hold','capture','auto')[activation]} if version in ('3','4') else {}),
+                    **(dict(zip(('up_key','left_key','down_key','right_key','walk_key','walk_radius','suspend_key','drag_shot','skill_mode','cancel_key','cancel_x','cancel_y'), values[19:])) if version=='4' else {}),
                     **({'zoom_trigger':('scroll','ctrl_scroll')[activation],'zoom_centre':('pointer','spot')[invert]} if kind==10 else {})})
             require(sum(b['kind']=='look' for b in bindings)<=1 and sum(b['kind']=='mouse_touch' for b in bindings)<=1, 'Duplicate pointer control')
             require(sum(b.get('drag_shot',0) for b in bindings)<=1, 'Duplicate drag shot control')
             require(not any(b['kind']=='aim' for b in bindings) or (1,272) not in keys, 'Conflicting Aim fire')
             packages.add(package)
-            profiles.append({'runtime':identifier,'package':package,'bindings':bindings,'source':'runtime','active':False})
+            profiles.append({'runtime':identifier,'package':package,'bindings':bindings,'hint_opacity':opacity,'source':'runtime','active':False})
         except (ValueError,RuntimeError,IndexError): errors+=1
     return {'runtime_id':identifier,'profiles':profiles,'invalid_count':errors}
 
@@ -287,11 +299,12 @@ def _scheme_state(active, metadata, identifier, package):
 
 def _scheme_result(state, revision):
     active = next(s for s in state['schemes'] if s['id'] == state['selected'])
-    bindings = parse_keymaps('BEGIN\n' + active['profile'] + 'END\n', state['runtime'])['profiles'][0]['bindings']
+    profile = parse_keymaps('BEGIN\n' + active['profile'] + 'END\n', state['runtime'])['profiles'][0]
+    # The header carries the row count: a V5 profile has lines after its rows.
     return {'runtime_id': state['runtime'], 'package': state['package'], 'revision': revision,
-            'bindings': bindings,
+            'bindings': profile['bindings'], 'hint_opacity': profile['hint_opacity'],
             'selected': state['selected'], 'schemes': [{'id': s['id'], 'name': s['name'],
-             'binding_count': len(s['profile'].splitlines()) - 1, 'reference': s['reference']} for s in state['schemes']]}
+             'binding_count': int(s['profile'].split('\n', 1)[0].split()[4]), 'reference': s['reference']} for s in state['schemes']]}
 
 
 def _scheme_plan(request, active, metadata):

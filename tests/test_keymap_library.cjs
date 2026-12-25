@@ -325,6 +325,52 @@ test('Automatic FPS camera inventory keeps F5 and Alt, rejects auto on other con
   states.profiles.set('default',bad);await api.refresh();
   assert.doesNotMatch(el('keymap-saved-list').textContent,/com.bad.auto/);
 });
+test('A control with a label shows it on the chip and in the tooltip, always as plain text',async()=>{
+  const {api,el,states}=setup();
+  const show=async(bindings,extra={})=>{const r=report('default');Object.assign(r.profiles[0],extra);r.profiles[0].bindings=bindings;
+    states.profiles.set('default',r);await api.refresh();return chips(el('keymap-saved-list'));};
+  const text=chip=>chip.textContent.trim().replace(/\s+/g,' ');
+  let shown=await show([{evdev:57,nx:100,ny:200,kind:'tap',label:'Jump'},{evdev:19,nx:300,ny:400,kind:'hold',label:''},{evdev:30,nx:1,ny:2,kind:'tap'}],{hint_opacity:60});
+  assert.deepEqual(shown.map(text),['Space Tap – Jump','R Hold','A Tap']);
+  assert.deepEqual(shown.map(c=>c.title),['“Jump” · Tap · Space','Hold · R','Tap · A']);
+  assert.deepEqual(shown.map(c=>c.children.length),[3,2,2]);
+  assert.equal(shown[0].children[2].className,'controls-chip-label');
+  // Markup in a label is data: it becomes the text of one span, never elements.
+  const hostile='<b onload>&"';assert.equal(hostile.length,12);
+  shown=await show([{evdev:57,nx:100,ny:200,kind:'tap',label:hostile},{evdev:19,nx:300,ny:400,kind:'tap',label:'   '}]);
+  assert.equal(shown[0].children[2].text,`– ${hostile}`);assert.equal(shown[0].children[2].children.length,0);
+  assert.equal(descendants(el('keymap-saved-list'),'img').length,0);
+  assert.equal(shown[0].title,`“${hostile}” · Tap · Space`);
+  assert.equal(text(shown[1]),'R Tap'); // a label of spaces is no label
+  assert.doesNotMatch(source,/innerHTML|insertAdjacentHTML|outerHTML|document\.write/);
+  // Labels and opacity outside what the format allows hide the whole profile.
+  const good=report('default');good.profiles[0].bindings[0].label='Jump';
+  for(const mutate of [p=>p.bindings[0].label='A'.repeat(13),p=>p.bindings[0].label='caf\u00e9',p=>p.bindings[0].label='a\nb',p=>p.bindings[0].label='a\tb',
+      p=>p.bindings[0].label='\x7f',p=>p.bindings[0].label=7,p=>p.bindings[0].label=null,p=>p.bindings[0].label=['Jump'],p=>p.bindings[0].label={toString:()=>'x'},
+      p=>p.hint_opacity=9,p=>p.hint_opacity=101,p=>p.hint_opacity=60.5,p=>p.hint_opacity='60',p=>p.hint_opacity=null]){
+    const bad=JSON.parse(JSON.stringify(good));bad.profiles[0].package='com.bad.label';mutate(bad.profiles[0]);
+    states.profiles.set('default',bad);await api.refresh();assert.doesNotMatch(el('keymap-saved-list').textContent,/com.bad.label/);
+  }
+  for(const fine of [p=>p.bindings[0].label='A'.repeat(12),p=>p.bindings[0].label=' ~',p=>p.hint_opacity=10,p=>p.hint_opacity=100]){
+    const ok=JSON.parse(JSON.stringify(good));ok.profiles[0].package='com.fine.label';fine(ok.profiles[0]);
+    states.profiles.set('default',ok);await api.refresh();assert.match(el('keymap-saved-list').textContent,/com.fine.label/);
+  }
+});
+test('Switching scheme updates the labels on the chips, and a bad label in the reply is refused',async()=>{
+  const {api,states,el}=setup();states.profiles.set('default',report('default'));
+  const reply=bindings=>({runtime_id:'default',package:'com.test.game',revision:'a'.repeat(64),selected:'default',hint_opacity:40,bindings,
+    schemes:[{id:'default',name:'Default',binding_count:bindings.length,reference:null}]});
+  states.schemes=reply([{evdev:57,nx:100,ny:200,kind:'tap',label:'Jump'}]);
+  await api.refresh();
+  assert.equal(chips(el('keymap-saved-list'))[0].textContent,'A Tap');
+  const detail=descendants(el('keymap-saved-list'),'details').find(d=>d.children.some(c=>c.textContent==='Schemes'));
+  detail.open=true;detail.events.toggle();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(chips(el('keymap-saved-list'))[0].textContent.replace(/\s+/g,' '),'Space Tap – Jump');
+  const p={runtime:'default',package:'com.test.game'};
+  for(const bad of [reply([{evdev:57,nx:100,ny:200,kind:'tap',label:'x'.repeat(13)}]),reply([{evdev:57,nx:100,ny:200,kind:'tap',label:'\u0000'}]),
+      {...reply([]),hint_opacity:0}])assert.throws(()=>api.validateSchemes(bad,p),/Invalid/);
+  assert.equal(api.validateSchemes(reply([{evdev:57,nx:100,ny:200,kind:'tap',label:'Jump'}]),p).hint_opacity,40);
+});
 test('Remove is disabled for Default and the active scheme, enabled for an inactive one',async()=>{
   const {api,states,el,calls}=setup();states.profiles.set('default',report('default'));
   const custom='s-'+'1'.repeat(32);

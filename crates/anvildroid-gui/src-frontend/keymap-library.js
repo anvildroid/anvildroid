@@ -37,6 +37,11 @@
     const keys=[b.up_key,b.left_key,b.down_key,b.right_key];
     return keys.join()==='103,105,108,106'?'Arrow keys':keys.map(k=>physicalLabel(k)).join(' ');
   }
+  // A control's optional name ("Jump"). It is typed by whoever made the profile,
+  // so it is checked here and only ever shown as text (textContent, title).
+  const validLabel=label=>label===undefined||(typeof label==='string'&&label.length<=12&&/^[\x20-\x7e]*$/.test(label));
+  const validOpacity=value=>value===undefined||(Number.isInteger(value)&&value>=10&&value<=100);
+  const bindingLabel=b=>typeof b.label==='string'?b.label.trim():'';
   function validateInventory(result,id){
     if(result?.runtime_id!==id||!Array.isArray(result.profiles)||result.profiles.length>128||
        !Number.isInteger(result.invalid_count)||result.invalid_count<0)throw new Error('Invalid controls list');
@@ -44,7 +49,7 @@
     return result.profiles.map(p=>{
       if(p.runtime!==id||typeof p.package!=='string'||p.package.length>240||
          !/^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(p.package)||packages.has(p.package)||
-         !Array.isArray(p.bindings)||p.bindings.length>64)throw new Error('Invalid controls profile');
+         !Array.isArray(p.bindings)||p.bindings.length>64||!validOpacity(p.hint_opacity))throw new Error('Invalid controls profile');
       packages.add(p.package);const keys=new Set(),reserved=new Set();
       for(const b of p.bindings){
         const source=b?.input_source||'keyboard',v3=b?.input_source!==undefined;
@@ -53,6 +58,7 @@
            (source==='keyboard'&&(b.evdev<2||b.evdev>767))||(source==='mouse'&&(b.evdev<272||b.evdev>276))||
            ((source==='pointer')!==['mouse_touch','zoom'].includes(b.kind))||(source==='pointer'&&b.evdev!==0)||keys.has(bindingKey)||
            !['tap','hold','wasd','swipe','repeat','skill','macro','aim','mouse_touch','look','walk','zoom'].includes(b.kind)||!['nx','ny'].every(k=>Number.isInteger(b[k])&&b[k]>=0&&b[k]<=65535))throw new Error('Invalid control');
+        if(!validLabel(b.label))throw new Error('Invalid control label');
         if(!['tap','hold'].includes(b.kind)&&
            (!['end_nx','end_ny'].every(k=>Number.isInteger(b[k])&&b[k]>=0&&b[k]<=65535)||
             !Number.isInteger(b.duration_ms)||b.duration_ms<50||b.duration_ms>5000||
@@ -100,7 +106,8 @@
     aim:'Aim point',mouse_touch:'Mouse touch',look:'Mouse camera',walk:'Right-click move',zoom:'Zoom'};
   // Tooltip: control name, its key, then settings in plain words. No screen coordinates.
   function bindingTitle(b){
-    const parts=[`${KIND_NAMES[b.kind]} · ${keyLabel(b)}`];
+    const parts=[`${KIND_NAMES[b.kind]} · ${keyLabel(b)}`],label=bindingLabel(b);
+    if(label)parts.unshift(`“${label}”`);
     if(b.kind==='swipe')parts.push(`takes ${b.duration_ms} ms`);
     if(b.kind==='repeat')parts.push(`every ${b.duration_ms} ms while held`);
     if(b.kind==='macro')parts.push(`${b.repeat_count} taps, ${b.duration_ms} ms apart`);
@@ -137,7 +144,7 @@
       ids.add(s.id);
     }
     if(!ids.has('default')||!ids.has(result.selected))throw new Error('Invalid active scheme');
-    if(result.bindings!==undefined)validateInventory({runtime_id:p.runtime,invalid_count:0,profiles:[{runtime:p.runtime,package:p.package,bindings:result.bindings}]},p.runtime);
+    if(result.bindings!==undefined)validateInventory({runtime_id:p.runtime,invalid_count:0,profiles:[{runtime:p.runtime,package:p.package,bindings:result.bindings,hint_opacity:result.hint_opacity}]},p.runtime);
     return result;
   }
   async function schemeRequest(p,action='list',scheme_id='',name='',content=''){
@@ -180,7 +187,7 @@
         }else{
           const known=new Set(result?.schemes.map(s=>s.id));
           result=await schemeRequest(p,action,scheme,name,content);loaded=true;
-          if(result.bindings){p.bindings=result.bindings;updated();}
+          if(result.bindings){p.bindings=result.bindings;p.hint_opacity=result.hint_opacity;updated();}
           // A new, cloned or imported scheme is not the one in use: offer to switch right away.
           const added=['create','clone','import'].includes(action)?result.schemes.find(s=>!known.has(s.id)&&s.id!==result.selected):null;
           draw(added);
@@ -314,7 +321,8 @@
         const chips=node('div',undefined,'controls-key-chips');
         const updateKeys=()=>{chips.replaceChildren();for(const b of p.bindings){
             const chip=node('span',undefined,'controls-chip');chip.title=bindingTitle(b);
-            chip.appendChild(node('kbd',keyLabel(b)));chip.appendChild(node('span',KIND_NAMES[b.kind],'controls-chip-kind'));chips.appendChild(chip);}
+            chip.appendChild(node('kbd',keyLabel(b)));chip.appendChild(node('span',KIND_NAMES[b.kind],'controls-chip-kind'));
+            if(bindingLabel(b))chip.appendChild(node('span',`– ${bindingLabel(b)}`,'controls-chip-label'));chips.appendChild(chip);}
           if(!p.bindings.length)chips.appendChild(node('span','No controls yet','hint'));};
         const scheme=schemeControls(p,updateKeys);updateKeys();app.appendChild(scheme.details);
         keys.appendChild(chips);

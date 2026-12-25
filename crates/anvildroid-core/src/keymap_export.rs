@@ -34,8 +34,12 @@ fn write_scheme(content: &str, id: &str, package: &str, path: &Path) -> Result<u
     let profile = envelope["profile"].as_str().ok_or("Missing scheme profile")?;
     let header: Vec<_> = profile.lines().next().unwrap_or("").split_whitespace().collect();
     if profile.len() > 16384 || !profile.ends_with('\n') || header.len() != 5 || header[0] != "ANVIL_KEYMAP"
-        || !matches!(header[1], "1" | "2" | "3" | "4") || header[2] != id || header[3] != package
-        || !header[4].parse::<usize>().is_ok_and(|count| count <= 64 && profile.lines().count() == count + 1) {
+        || !matches!(header[1], "1" | "2" | "3" | "4" | "5") || header[2] != id || header[3] != package
+        || !header[4].parse::<usize>().is_ok_and(|count| count <= 64 && if header[1] == "5" {
+            extras_valid(profile, count)
+        } else {
+            profile.lines().count() == count + 1
+        }) {
         return Err("Scheme export profile does not match the selected runtime and app".into());
     }
     let reference = &envelope["reference"];
@@ -56,6 +60,38 @@ fn write_scheme(content: &str, id: &str, package: &str, path: &Path) -> Result<u
         return Err(format!("Cannot write scheme export: {error}"));
     }
     Ok(content.len() + 1)
+}
+
+/// A V5 profile is V4 rows followed by one or more exact lines: an optional
+/// leading `hints <10-100>` and `label <row> <hex>` lines with strictly
+/// increasing rows. The hex is 1-12 bytes of ASCII 32-126, lower case.
+/// The same grammar as `keymap-schema.h` and `parse_keymaps`.
+fn extras_valid(profile: &str, count: usize) -> bool {
+    let lines: Vec<&str> = profile.split('\n').collect();
+    // `profile` ends with a newline, so the last piece is empty.
+    if lines.len() < count + 3 || lines.len() > count + 2 + count + 1 { return false; }
+    let mut last: Option<usize> = None;
+    lines[count + 1..lines.len() - 1].iter().enumerate().all(|(position, line)| {
+        if let Some(value) = line.strip_prefix("hints ") {
+            return position == 0 && plain_number(value, 3).is_some_and(|n| (10..=100).contains(&n));
+        }
+        let Some((row, hex)) = line.strip_prefix("label ").and_then(|rest| rest.split_once(' ')) else { return false };
+        let Some(row) = plain_number(row, 2) else { return false };
+        if row >= count || last.is_some_and(|previous| row <= previous) { return false; }
+        last = Some(row);
+        let hex = hex.as_bytes();
+        !hex.is_empty() && hex.len() <= 24 && hex.len() % 2 == 0 && hex.chunks(2).all(|pair| {
+            let digit = |c: u8| match c { b'0'..=b'9' => Some(c - b'0'), b'a'..=b'f' => Some(c - b'a' + 10), _ => None };
+            matches!((digit(pair[0]), digit(pair[1])), (Some(high), Some(low)) if (32..=126).contains(&(high * 16 + low)))
+        })
+    })
+}
+
+/// Decimal digits only, no sign, no leading zero, at most `width` digits.
+fn plain_number(text: &str, width: usize) -> Option<usize> {
+    if text.is_empty() || text.len() > width || !text.bytes().all(|c| c.is_ascii_digit())
+        || (text.len() > 1 && text.starts_with('0')) { return None; }
+    text.parse().ok()
 }
 
 #[cfg(test)]
@@ -98,11 +134,47 @@ mod tests {
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["profile"].as_str(),Some(profile.as_str()));
         std::fs::remove_file(&path).unwrap();
-        // The row count in the header still has to match, and V5 does not exist.
+        // The row count in the header still has to match, and V5 needs its extra lines.
         let other = std::env::temp_dir().join(format!("anvil-scheme-zoom-bad-{}.json",std::process::id()));
         for bad in [content.replace("com.test.game 1","com.test.game 2"),content.replace("ANVIL_KEYMAP 4","ANVIL_KEYMAP 5")] {
             assert!(write_scheme(&bad,"default","com.test.game",&other).is_err()); assert!(!other.exists());
         }
+    }
+    /// V5 adds labels and the hint opacity after the rows: exported byte for byte.
+    #[test]
+    fn exports_a_labelled_profile_unchanged_and_rejects_malformed_extra_lines() {
+        let row = |key: u32| format!("{key} 20000 30000 0 0 0 0 50 1 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+        let scheme = |profile: &str| serde_json::json!({"format":"anvildroid-scheme","version":1,"name":"Labels",
+            "profile":profile,"reference":null}).to_string();
+        let rows = format!("ANVIL_KEYMAP 5 default com.test.game 2\n{}{}", row(57), row(19));
+        let root = std::env::temp_dir().join(format!("anvil-scheme-labels-{}",std::process::id()));
+        let _ = std::fs::remove_dir_all(&root); std::fs::create_dir_all(&root).unwrap();
+        for (index, extras) in ["hints 60\nlabel 0 4a756d70\nlabel 1 52656c6f6164\n", "label 1 3c623e2026\n", "hints 100\n",
+            "hints 10\n", "label 0 202020202020202020202020\n", "label 0 7e\nlabel 1 20\n"].into_iter().enumerate() {
+            let profile = format!("{rows}{extras}");
+            let path = root.join(format!("ok-{index}.json"));
+            write_scheme(&scheme(&profile),"default","com.test.game",&path).unwrap();
+            let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved["profile"].as_str(),Some(profile.as_str()));
+        }
+        let ten = format!("ANVIL_KEYMAP 5 default com.test.game 11\n{}label 10 41\n",(0..11).map(|n| row(30 + n)).collect::<String>());
+        write_scheme(&scheme(&ten),"default","com.test.game",&root.join("ten.json")).unwrap();
+        let bad = root.join("bad.json");
+        for extras in ["", "hints 9\n", "hints 101\n", "hints 050\n", "hints 50 \n", "hints  50\n", "hints 50\r\n", "hints +50\n",
+            "hints 50\nhints 50\n", "label 0 41\nhints 50\n", "label 2 41\n", "label 00 41\n", "label 01 41\n", "label -0 41\n",
+            "label 0 41\nlabel 0 42\n", "label 1 41\nlabel 0 42\n", "label 0 \n", "label 0\n", "label 0 4\n", "label 0 4A\n",
+            "label 0 1f\n", "label 0 7f\n", "label 0 c3a9\n", "label 0 0a\n", "label 0 41 \n", " label 0 41\n", "label\t0 41\n",
+            "label 0 41414141414141414141414141\n", "label 0 41\n\n", "name 0 41\n", "LABEL 0 41\n", "label 0 Jump\n"] {
+            assert!(write_scheme(&scheme(&format!("{rows}{extras}")),"default","com.test.game",&bad).is_err(),"{extras:?}");
+            assert!(!bad.exists());
+        }
+        // The extra lines belong to V5 only, and never stand in for missing rows.
+        for profile in [format!("{rows}hints 60\n").replace("ANVIL_KEYMAP 5","ANVIL_KEYMAP 4"),
+            format!("ANVIL_KEYMAP 5 default com.test.game 3\n{}{}hints 60\n",row(57),row(19))] {
+            assert!(write_scheme(&scheme(&profile),"default","com.test.game",&bad).is_err(),"{profile:?}");
+            assert!(!bad.exists());
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn rejects_unsupported_oversized_and_malformed_export_before_creating_file() {
