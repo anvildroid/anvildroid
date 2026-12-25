@@ -4,6 +4,18 @@ static int map_advanced_button(struct object *,uint32_t,uint32_t);
 static int map_pointer_profile(struct object *);
 static int map_pointer_xy(struct object *,int32_t,int32_t,int *,int *);
 static void map_auto_capture_poll(void);
+/* The window whose controls a pointer surface plays: a fitted app window, or
+ * the Full Android UI canvas. Without the canvas here, its mouse stayed a
+ * separate Android input device beside the injected fingers; Android cancels
+ * the gesture of one device when another one starts. */
+static struct object *map_owner(struct object *surface) {
+  struct object *s=game_fit_owner(surface);
+  if(s||!surface)return s;
+  if(surface->full_ui)return surface;
+  for(struct object *o=objects;o;o=o->next)
+    if(o->surface==surface&&o->parent&&o->parent->full_ui&&object_is(o,"wl_subsurface"))return o->parent;
+  return 0;
+}
 /* Experimental keymap sink. The runtime worker owns a control-only scrcpy
  * server at the fixed abstract name; network namespaces keep runtimes apart. */
 extern int socket(int, int, int);
@@ -106,8 +118,8 @@ static void keymap_finish_pointer_leaves(struct wl_display *display) {
 }
 static void map_pointer_enter(struct object *o,struct proxy *surface) {
   if(!o->keymap_pointer_leave_pending)return;
-  struct object *old=game_fit_owner(find(o->keymap_pointer_leave_surface));
-  struct object *next=game_fit_owner(find(surface));
+  struct object *old=map_owner(find(o->keymap_pointer_leave_surface));
+  struct object *next=map_owner(find(surface));
   int same=old&&old==next&&o->keymap_pointer_leave_surface!=surface;
   o->keymap_pointer_leave_pending=0;o->keymap_pointer_leave_surface=0;
   if(!same)scrcpy_mapping_cancel();
@@ -328,9 +340,12 @@ static long map_monotonic_ms(void) {
   if(syscall(228,1,&stamp))return 0; /* Linux/Android x86_64 CLOCK_MONOTONIC */
   return stamp.sec*1000+stamp.nsec/1000000;
 }
-static void map_advanced_advance(int milliseconds) {
+/* Part of the shared poll interval that passed before each contact began. */
+static int map_tick_early[10];
+static void map_advanced_advance(int interval) {
   for(int i=0;i<10;++i) {
     struct map_advanced *a=&map_advanced[i];
+    int milliseconds=interval-map_tick_early[i];map_tick_early[i]=0;
     if(!a->owner)continue;
     if(!map_advanced_valid(a)){scrcpy_mapping_cancel();return;}
     struct keymap_point *p=&a->point;
@@ -386,8 +401,14 @@ static void scrcpy_mapping_tick(void) {
     long delta=now-map_advanced[i].started;
     if(delta<0){scrcpy_mapping_cancel();return;}
     if(delta>10000)delta=10000;
-    /* Advance all controls by the shared poll interval, once. */
-    for(int j=0;j<10;++j)if(map_advanced[j].owner)map_advanced[j].started=now;
+    /* Advance all controls by the shared poll interval, once. A contact that
+     * began during the interval is charged only for its own time: a Tap made
+     * while another contact is held must not end at the very next poll. */
+    for(int j=0;j<10;++j)if(map_advanced[j].owner) {
+      long own=map_advanced[j].started?now-map_advanced[j].started:delta;
+      map_tick_early[j]=own>=0&&own<delta?(int)(delta-own):0;
+      map_advanced[j].started=now;
+    }
     map_advanced_advance((int)delta);return;
   }
 }
@@ -396,7 +417,8 @@ static int map_advanced_key(struct object *s,struct keymap_overlay *h,int index,
   if((p.kind==KEYMAP_LOOK&&p.activation&& !state)||
      (p.kind==KEYMAP_SKILL&&p.skill_mode==KEYMAP_SKILL_TOGGLE&&!state))return 1;
   int slot=-1;
-  for(int i=0;i<10;++i)if(map_advanced[i].owner==s&&map_advanced[i].point.key==p.key&&map_advanced[i].point.source==p.source)slot=i;
+  for(int i=0;i<10;++i)if(map_advanced[i].owner==s&&map_advanced[i].point.key==p.key&&map_advanced[i].point.source==p.source&&
+      !(map_advanced[i].point.kind==KEYMAP_BASIC&&map_advanced[i].phase))slot=i;
   if(p.kind==KEYMAP_DPAD) {
     if(!map_connect())return 1;
     if(slot<0&&(!state||key==p.walk_key))return 1;
@@ -430,7 +452,16 @@ static int map_advanced_key(struct object *s,struct keymap_overlay *h,int index,
     else map_advanced_emit(slot,2,target_x,target_y);
     return 1;
   }
-  if(!state){if(slot>=0)map_advanced_end(slot);return 1;}
+  if(!state) {
+    if(slot<0)return 1;
+    struct map_advanced *a=&map_advanced[slot];
+    /* A Tap lasts its authored duration even when the key comes up sooner.
+     * The poll then lifts it; a new press of the key is a new contact. */
+    if(a->point.kind==KEYMAP_BASIC&&a->point.end_mode==1&&a->down&&a->started&&
+       a->elapsed+(map_monotonic_ms()-a->started)<a->point.duration)a->phase=1;
+    else map_advanced_end(slot);
+    return 1;
+  }
   if(slot>=0&&p.kind==KEYMAP_SKILL&&p.skill_mode==KEYMAP_SKILL_TOGGLE){map_advanced_end(slot);return 1;}
   if(slot>=0){if(p.kind==KEYMAP_LOOK&&p.activation){
     if(p.activation==KEYMAP_CAMERA_AUTO)s->keymap_auto_paused=1;
@@ -458,7 +489,7 @@ static int map_advanced_key(struct object *s,struct keymap_overlay *h,int index,
     return 1;
   }
   if(p.kind==KEYMAP_LOOK)for(struct object *pointer=objects;pointer;pointer=pointer->next)
-    if(pointer->pointer_surface&&game_fit_owner(find(pointer->pointer_surface))==s){
+    if(pointer->pointer_surface&&map_owner(find(pointer->pointer_surface))==s){
       int32_t x=pointer->csd_x*256,y=pointer->csd_y*256;
       x=content_clip_input(pointer->pointer_surface,x,0);y=content_clip_input(pointer->pointer_surface,y,1);
       x=full_ui_input(pointer->pointer_surface,x,0);y=full_ui_input(pointer->pointer_surface,y,1);
@@ -470,7 +501,7 @@ static int map_advanced_key(struct object *s,struct keymap_overlay *h,int index,
   if(!map_advanced_emit(slot,0,p.nx,p.ny))return 1;
   if((p.kind==KEYMAP_SKILL&&p.skill_mode==KEYMAP_SKILL_IMMEDIATE)||p.kind==KEYMAP_WALK) {
     for(struct object *pointer=objects;pointer;pointer=pointer->next)
-      if(pointer->pointer_surface&&game_fit_owner(find(pointer->pointer_surface))==s&&pointer==map_cursor_pointer) {
+      if(pointer->pointer_surface&&map_owner(find(pointer->pointer_surface))==s&&pointer==map_cursor_pointer) {
         if(!map_direction_position(slot,map_cursor_x,map_cursor_y))return 1;
         break;
       }
@@ -478,11 +509,31 @@ static int map_advanced_key(struct object *s,struct keymap_overlay *h,int index,
   }
   return 1;
 }
+/* The pointer last seen on a Full UI canvas outside its app task. Compared,
+ * never dereferenced. */
+static struct object *map_canvas_outside;
 /* Every pointer path uses the same content-to-Android conversion. */
 static int map_pointer_xy(struct object *o,int32_t x,int32_t y,int *nx,int *ny) {
-  struct object *surface=find(o->pointer_surface),*s=game_fit_owner(surface);
+  struct object *surface=find(o->pointer_surface),*s=map_owner(surface);
   int tx,ty,w,h,sx=0,sy=0;
   if(!s||!map_task(s,&tx,&ty,&w,&h))return 0;
+  if(s->full_ui) {
+    /* Full UI input is already in canvas pixels, the space of task bounds,
+     * past the projection origin; a layer adds its own position. */
+    int fw,fh,ox,oy;full_ui_box(s,&fw,&fh,&ox,&oy);
+    int px=(int)(((int64_t)x-full_ui_input(s->p,256*ox,0))>>8);
+    int py=(int)(((int64_t)y-full_ui_input(s->p,256*oy,1))>>8);
+    if(surface!=s)for(struct object *sub=objects;sub;sub=sub->next)
+      if(sub->surface==surface&&sub->parent==s&&object_is(sub,"wl_subsurface")){px+=sub->x;py+=sub->y;break;}
+    /* Android's own bars and other windows keep the real mouse; a finger
+     * that is already down stays inside its app. */
+    if(map_canvas_outside==o)map_canvas_outside=0;
+    if(px<tx||py<ty||px>=tx+w||py>=ty+h) {
+      int held=0;for(int i=0;i<10;++i)if(map_advanced[i].owner==s&&map_advanced[i].down)held=1;
+      if(!held){map_canvas_outside=o;return 0;}
+    }
+    *nx=keymap_normalize(px-tx,w);*ny=keymap_normalize(py-ty,h);return 1;
+  }
   if(surface!=s)for(struct object *sub=objects;sub;sub=sub->next)
     if(sub->surface==surface&&sub->parent==s&&object_is(sub,"wl_subsurface")){app_rotation_origin(sub,&sx,&sy);break;}
   int px=(int)(((int64_t)x+256LL*sx)*hwc_scale_120/(256*120))+s->frame_origin_x;
@@ -530,8 +581,9 @@ static int map_profile_owns_left(const struct keymap_overlay *h) {
   return 0;
 }
 static struct keymap_overlay *map_pointer_hints_raw(struct object *o,struct object **owner) {
-  struct object *s=game_fit_owner(find(o->pointer_surface));*owner=s;
+  struct object *s=map_owner(find(o->pointer_surface));*owner=s;
   if(!s||s->keymap_disabled||s->resize.dragging||(s->overlay&&!s->overlay->testing))return 0;
+  if(s->full_ui&&map_canvas_outside==o)return 0;
   struct keymap_overlay *h=s->overlay&&s->overlay->testing?s->overlay:s->hints;
   if(!h||(!h->testing&&h->passive!=1))h=map_fake_touch_overlay(s);
   if(!h)return 0;
@@ -672,7 +724,7 @@ static int scrcpy_mapping_escape(void) {
   scrcpy_mapping_cancel();return consumed;
 }
 static int map_advanced_motion(struct object *o,int32_t x,int32_t y) {
-  struct object *s=game_fit_owner(find(o->pointer_surface));
+  struct object *s=map_owner(find(o->pointer_surface));
   if(!s)return 0;
   int nx,ny;if(!map_pointer_xy(o,x,y,&nx,&ny))return 0;
   /* Seed free-touch coordinates even when absolute mouse forwarding is off. */
@@ -763,7 +815,7 @@ static int map_advanced_button(struct object *o,uint32_t button,uint32_t state) 
     if(map_fire_slot>=0){int slot=map_fire_slot;map_fire_slot=-1;map_advanced_end(slot);}
     return 1;
   }
-  struct object *s=game_fit_owner(find(o->pointer_surface));
+  struct object *s=map_owner(find(o->pointer_surface));
   for(int i=0;i<10;++i)if(map_advanced[i].owner==s&&s&&map_advanced[i].point.kind==KEYMAP_AIM) {
     if(!state){if(map_fire_slot>=0){int slot=map_fire_slot;map_fire_slot=-1;map_advanced_end(slot);}return 1;}
     map_fire_latched=1;
