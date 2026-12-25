@@ -1351,6 +1351,33 @@ function showContextMenu(e, pkg, label, runtimeId = 'default', user = 0) {
   menu.style.top = `${Math.max(4, Math.min(e.clientY, window.innerHeight - rect.height - 4))}px`;
   menu.querySelector('button:not(:disabled)')?.focus();
   if (pkg !== 'org.anvildroid.desktop' && !managedApp?.clone) {
+    // The left button as a finger is what most games with key controls need;
+    // it is one click here rather than a dialog away.
+    controllerRequest({op:'compatibility_get', id:runtimeId, package:pkg}).then(report => {
+      const setting = report?.settings?.mouse_as_touch, wifi = report?.settings?.fake_wifi;
+      if (activeMenu !== menu || typeof report?.revision !== 'string' || typeof setting?.effective !== 'boolean' || typeof wifi?.explicit !== 'boolean') return;
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'ctx-item';
+      item.textContent = setting.effective ? '✓ Mouse as touch' : 'Mouse as touch';
+      item.setAttribute('role', 'menuitemcheckbox');
+      item.setAttribute('aria-checked', String(setting.effective));
+      item.title = setting.inherited ? 'Turned on for every app of this device.' : 'The left mouse button acts as a finger in this app.';
+      item.disabled = !!(setting.inherited || pendingLaunch || pendingAppAction);
+      item.addEventListener('click', async () => {
+        removeContextMenu();
+        const enable = !setting.effective;
+        try {
+          await controllerRequest({op:'compatibility_set', id:runtimeId, package:pkg, revision:report.revision,
+            settings:{fake_wifi:wifi.explicit, mouse_as_touch:enable}});
+          showAppToast(`Mouse as touch ${enable ? 'on' : 'off'} for ${label}. Stop and reopen the app.`, 'success');
+        } catch (error) { showAppToast(String(error), 'error'); }
+      });
+      const edit = [...menu.children].find(button => button.textContent === 'Edit controls');
+      edit?.insertAdjacentElement('afterend', item);
+      const rect = menu.getBoundingClientRect();
+      menu.style.top = `${Math.max(4, Math.min(e.clientY, window.innerHeight - rect.height - 4))}px`;
+    }).catch(error => console.debug('Cannot read compatibility', error));
     tauriInvoke('has_app_shortcut', {runtimeId, package:pkg}).then(exists => {
       // A late reply must never add an action to a different app's menu.
       if (exists !== true || activeMenu !== menu) return;

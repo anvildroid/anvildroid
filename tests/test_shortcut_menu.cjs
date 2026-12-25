@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('crates/anvildroid-gui/src-frontend/main.js','utf8');
 function setup(){
- const calls=[],pending=[],toasts=[];
+ const calls=[],pending=[],toasts=[],requests=[],replies=[];
  class Element{
   constructor(){this.children=[];this.style={};this.events={};}
   setAttribute(){} addEventListener(n,f){this.events[n]=f;}
@@ -14,10 +14,11 @@ function setup(){
  allApps:[],library:{favorites:[]},managedPreferences:new Map(),managedSnapshots:new Map(),window:{innerWidth:1200,innerHeight:800},console,
  document:{createElement:()=>new Element(),body:new Element()},
  tauriInvoke:(cmd,args)=>{calls.push({cmd,args});return new Promise((resolve,reject)=>pending.push({resolve,reject}));},
+ controllerRequest:request=>{requests.push(request);return new Promise((resolve,reject)=>replies.push({resolve,reject}));},
  showAppToast:(...args)=>toasts.push(args)});
  const start=source.indexOf('async function appMenuAction('),end=source.indexOf('async function openKeymapOverlay(');
  vm.runInContext(source.slice(start,end),ctx);
- return {ctx,calls,pending,toasts,items:()=>ctx.activeMenu.children.map(c=>c.textContent)};
+ return {ctx,calls,pending,toasts,requests,replies,items:()=>ctx.activeMenu.children.map(c=>c.textContent)};
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 test('remove option appears only for existing shortcut and targets the selected runtime',async()=>{
@@ -65,4 +66,41 @@ test('clone menus offer clone actions and never offer uninstall or shortcuts',as
  ctx.showContextMenu({clientX:10,clientY:10},'com.example.game','Game (2)',runtime,10);
  assert.deepEqual(items(),['Open clone','Add favorite','Compatibility (shared with original)…','Force-stop…','Rename clone…','Delete clone…']);
  assert.equal(calls.length,before,'clones do not query menu shortcuts');
+});
+
+const compatibility=(effective,inherited=false)=>({revision:'a'.repeat(64),settings:{fake_wifi:{explicit:true,inherited:false,effective:true},
+ mouse_as_touch:{explicit:effective&&!inherited,inherited,effective}}});
+test('Mouse as touch is one click in the app menu and keeps the other setting',async()=>{
+ const {ctx,requests,replies,toasts,items}=setup();const runtime='r-'+'b'.repeat(32);
+ ctx.showContextMenu({clientX:10,clientY:10},'com.example.game','Game',runtime);
+ assert.deepEqual(JSON.parse(JSON.stringify(requests[0])),{op:'compatibility_get',id:runtime,package:'com.example.game'});
+ assert.ok(!items().some(text=>text.includes('Mouse as touch')));
+ replies[0].resolve(compatibility(false));await flush();
+ assert.equal(items()[items().indexOf('Edit controls')+1],'Mouse as touch');
+ ctx.activeMenu.children.find(c=>c.textContent==='Mouse as touch').events.click();
+ assert.equal(ctx.activeMenu,null);
+ assert.deepEqual(JSON.parse(JSON.stringify(requests[1])),{op:'compatibility_set',id:runtime,package:'com.example.game',revision:'a'.repeat(64),
+  settings:{fake_wifi:true,mouse_as_touch:true}});
+ replies[1].resolve({changed:true});await flush();
+ assert.match(toasts[0][0],/Mouse as touch on for Game/);assert.equal(toasts[0][1],'success');
+});
+test('Mouse as touch shows its state, cannot undo a device-wide setting, and ignores stale or bad replies',async()=>{
+ let {ctx,requests,replies,toasts,items}=setup();
+ ctx.showContextMenu({clientX:10,clientY:10},'com.example.game','Game');
+ replies[0].resolve(compatibility(true));await flush();
+ const on=ctx.activeMenu.children.find(c=>c.textContent==='✓ Mouse as touch');assert.ok(on);assert.ok(!on.disabled);
+ on.events.click();assert.equal(requests[1].settings.mouse_as_touch,false);
+ replies[1].reject(new Error('Device changed'));await flush();assert.equal(toasts[0][1],'error');
+ ({ctx,replies,items}=setup());
+ ctx.showContextMenu({clientX:10,clientY:10},'com.example.game','Game');
+ replies[0].resolve(compatibility(true,true));await flush();
+ assert.equal(ctx.activeMenu.children.find(c=>c.textContent==='✓ Mouse as touch').disabled,true);
+ ({ctx,replies,items}=setup());
+ ctx.showContextMenu({clientX:10,clientY:10},'com.example.one','One');
+ ctx.showContextMenu({clientX:10,clientY:10},'com.example.two','Two');
+ replies[0].resolve(compatibility(true));replies[1].resolve({settings:{}});await flush();
+ assert.ok(!items().some(text=>text.includes('Mouse as touch')));
+ ({ctx,replies,items}=setup());
+ ctx.showContextMenu({clientX:10,clientY:10},'org.anvildroid.desktop','Waydroid');
+ assert.equal(replies.length,0);
 });
