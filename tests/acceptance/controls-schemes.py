@@ -11,7 +11,7 @@ import re
 def exercise(c):
     require=c['require'];stage=c['v3_stage'];finish=c['v3_finish']
     request=c['request'];saved_bytes=c['editor_bytes'];open_editor=c['editor_open']
-    click=c['editor_click'];targets=c['editor_targets'];count=c['action_count']
+    count=c['action_count']
     discard=c['editor_discard']
     observed=c['observed'];complete=c['gesture_complete'];results=c['results']
     output=c['args'].output;runtime=c['m']['id'];package=c['PACKAGE']
@@ -136,11 +136,13 @@ def exercise(c):
 
         editing=True
         geometry,frame,_=open_editor('schemes-editor-open')
-        buttons=targets(geometry[2],geometry[3])
         # Make an unsaved visual draft before checking the worker's editor guard.
-        click('schemes-editor-tools',geometry,frame,buttons['add'])
         w,h=geometry[2:]
-        panel_left=w-min(w-16,276)-8
+        # The redesign has no side panel over the canvas; a small window still
+        # has the classic one (keymap_layout().panel.x). The rows below start
+        # at y=120 and end above h-48: clear of the 28 px top bar, the Add
+        # tab (y<60) and the status pill (y>=h-40).
+        panel_left=c['editor_canvas_right'](w,h)
         occupied=[]
         for row in profile_rows:
             occupied.append((round(row[1]*(w-1)/65535),round(row[2]*(h-1)/65535)))
@@ -148,7 +150,8 @@ def exercise(c):
         positions=[(x,y) for y in range(120,h-48,48) for x in range(36,panel_left-28,36)
                    if all((x-px)**2+(y-py)**2>52**2 for px,py in occupied)]
         require(positions,'No uncovered editor position for the unsaved scheme draft')
-        click('schemes-editor-place-unsaved',geometry,frame,positions[0])
+        # Double-click on the empty spot: a Tap, already waiting for its key.
+        c['editor_add_tap']('schemes-editor-place-unsaved',geometry,frame,positions[0])
         rows=stage('schemes-editor-bind-unsaved',['key','v'])
         require(not observed(rows),'Editor binding leaked gameplay touch')
         before=saved_bytes()

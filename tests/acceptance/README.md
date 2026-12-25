@@ -104,10 +104,16 @@ sudo python3 tests/acceptance/probe-android-controls.py /tmp/anvil-live-local/ac
 Append `--keymap-v3 --editor-v3 --capture-v3` for the extended editor/input
 matrix. V3 adds real finger mouse click/drag, fixed-button routing, center-first
 joystick, held swipe endpoint, relative hold-look with edge restart, and three
-simultaneous movement/look/fire contacts. Editor checks Tools/Basic/place/direct binding/Save,
+simultaneous movement/look/fire contacts. Editor checks double-click Tap/direct binding/Save,
 validate persisted V4 rows with unchanged legacy values and fresh playback, then change a rendered property
 and Cancel while requiring exact saved bytes to survive. Geometry includes
-centered letterboxing; unknown frame geometry fails closed.
+centered letterboxing; unknown frame geometry fails closed. Every editor click
+point comes from the `editor_*` layout functions in `probe-android-controls.py`,
+a port of `native/bridge/keymap-editor-ui.h` pinned by `test-controls-harness.py`;
+where the editor has a key for it (Esc, Enter, Delete, Ctrl+Z/Ctrl+Y,
+double-click to add a Tap) the scripts use that instead of a pixel. Settings
+rows are named, not numbered (`editor_popup_rows()`); `EDITOR_LABEL_ROW` says
+whether the bridge under test has the per-control Label row.
 
 Add `--keymap-v4` with `--keymap-v3` for custom IJKL movement and a held
 walk modifier, circular Skill radius, release/immediate/toggle cast and authored
@@ -121,8 +127,9 @@ original profile. V4 modules inherit the parent's authenticated disposable
 endpoints and use actual Android finger events; they cannot select a desktop.
 
 Add `--editor-lifecycle` (requires `--editor-v3`) for the full lifecycle run. It
-drives select/drag/rebind, rendered duplicate-binding feedback, toolbar Delete,
-unassigned Save rejection and marker Delete while binding capture is armed.
+drives drag/rebind, rendered duplicate-binding feedback, the Delete key,
+right-click palette placement, unassigned Save rejection and the control's own
+delete box while binding capture is armed.
 It compares actual marker pixels across F4 hide/show, requires saved bytes to
 survive Cancel and dirty task replacement, then exercises resize during drag,
 maximize/restore, actual Android density and 90-degree rotation while holding

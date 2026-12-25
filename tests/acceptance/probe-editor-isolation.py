@@ -145,8 +145,11 @@ class Endpoint:
         def click(point):
             self.run(self.x+self.move(frame[0]+ox+point[0],frame[1]+oy+point[1])+['click','1']);time.sleep(.15)
         buttons=probe.editor_targets(w,h)
-        click((round(self.nx*(w-1)/65535),round(getattr(self,'ny',50000)*(h-1)/65535)))
-        click(buttons['bind_key']);self.run(self.x+['key',new_key]);time.sleep(.15)
+        # One click on the Tap's key label selects it and waits for a key in
+        # both layouts (keymap_point_hit_ex() code 600); no inspector row or
+        # popup is needed. A second click there would bind the left mouse button.
+        click(probe.editor_key_point(round(self.nx*(w-1)/65535),round(getattr(self,'ny',50000)*(h-1)/65535)))
+        self.run(self.x+['key',new_key]);time.sleep(.15)
         if during:during()
         old=self.profile();click(buttons['save']);deadline=time.monotonic()+5
         while self.profile()==old:

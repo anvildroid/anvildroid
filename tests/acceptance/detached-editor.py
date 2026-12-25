@@ -30,6 +30,7 @@ def scene_panel(scene, identity, missing=False):
     if not match:
         raise RuntimeError('Panel scene geometry unavailable')
     rect=tuple(map(int,match.groups()))
+    # keymap_panel_size() accepts no tools window below 300x453.
     if rect[2]-rect[0]<300 or rect[3]-rect[1]<453:
         raise RuntimeError('Panel scene geometry too small')
     return rect
@@ -110,6 +111,46 @@ def canvas_points(rows, width, height):
             if all((p[0]-a[0])**2+(p[1]-a[1])**2>60**2 for p in (point,end) for a in anchors):
                 return point,end
     raise RuntimeError('No empty canvas space for detached marker placement/drag')
+
+
+PANEL_SIZE=(300,737)   # keymap_panel_create(): f->panel.width=300, height=737
+PANEL_HEADER=33        # keymap_panel_header(): 33 px unless the compositor decorates
+
+
+def panel_points(classic, width=PANEL_SIZE[0], height=PANEL_SIZE[1], header=PANEL_HEADER):
+    """Click points in the detached tools window, in its own window pixels.
+
+    The tools window keeps the classic panel: keymap_overlay_button() lays it
+    out with keymap_layout(panel.width, panel.height-header, 0) and subtracts
+    the header from the pointer's y. `classic` is that layout's Python port,
+    editor_classic() in probe-android-controls.py. Rows hold the palette after
+    Add (row 0 is Tap, keymap_palette_main[0]) and otherwise the selected
+    control's settings in keymap_inspector_fields() order (a Tap: Key, Type,
+    Duration). The header's close box is its last 36 px
+    (keymap-detached.inc: csd_x>=panel.width-36 docks the tools).
+    """
+    layout=classic(width,height-header)
+    def centre(rect):return rect[0]+rect[2]//2,rect[1]+rect[3]//2+header
+    points={name:centre(layout[name]) for name in ('add','undo','redo','try','save','cancel')}
+    points.update(('row%d'%index,centre(row)) for index,row in enumerate(layout['rows'][:3]))
+    points.update(header=(100,header//2),close=(width-18,header//2))
+    return points
+
+
+def detach_clicks(context, w, h, rows=()):
+    """Canvas points that move the tools into their own window.
+
+    Redesign: the "+ Add" tab opens the palette strip, whose foot holds Detach
+    (keymap_strip_layout(): tab, then detach). The tab steps down past a
+    control in its corner, so pass the profile `rows` being edited. Classic
+    panel of a small window: its own Detach button (keymap_layout().detach).
+    """
+    centre=context['editor_centre']
+    if context['editor_modern'](w,h):
+        controls=[context['editor_marker'](row,w,h) for row in rows]
+        return [centre(context['editor_strip'](w,h,controls=controls)['tab']),
+                centre(context['editor_strip'](w,h,True)['detach'])]
+    return [centre(context['editor_classic'](w,h)['detach'])]
 
 
 MOVE_FIXTURE=r'''
@@ -213,6 +254,14 @@ def exercise(c):
     def canvas_click(label,geometry,frame,point):
         if not nested:quiet(label+'-private-wm-focus',wm_focus(c['editor_window']()[0]))
         return c['editor_click'](label,geometry,frame,point)
+    def detach(label,geometry,frame,profile):
+        # Detaching closes the strip again (keymap_overlay_button(), hit 17),
+        # so every detach starts from the closed "+ Add" tab. `profile` holds
+        # the rows of the freshly opened, still unchanged draft.
+        steps=detach_clicks(c,*geometry[2:],profile)
+        for index,point in enumerate(steps):
+            canvas_click(label if index==len(steps)-1 else label+'-palette',geometry,frame,point)
+    tools=panel_points(c['editor_classic'])
     def bytes_unchanged(label,value):require(c['editor_bytes']()==value,label+': draft changed saved bytes')
     def marker(label,present,expected=None):
         def read():
@@ -242,13 +291,13 @@ def exercise(c):
     (key_a,code_a),(key_b,code_b)=keys[:2]
     geometry,frame,_=c['editor_open']('detached-open');ox,oy,w,h=geometry
     owner_marker=marker('detached-open',True)
-    canvas_click('detached-explicit-detach',geometry,frame,(w-41,86))
+    detach('detached-explicit-detach',geometry,frame,original)
     before=wait_panel('detached-initial',True)
     marker('detached-initial',True,owner_marker)
     canvas=(c['scene_bounds'](scene('detached-android-before'),runtime) if nested
             else x_geometry(c['editor_window']()[0]))
     width,height=before[2]-before[0],before[3]-before[1]
-    require((width,height)==(300,737),'Unexpected initial detached panel size')
+    require((width,height)==PANEL_SIZE,'Unexpected initial detached panel size')
     target=destination(canvas,width,height);helper=None;helper_log=None
     try:
         if not nested:
@@ -260,8 +309,8 @@ def exercise(c):
             deadline=time.monotonic()+5
             while 'ready scoped-ewmh' not in (output/'detached-scoped-ewmh-fixture.log').read_text():
                 require(helper.poll() is None and time.monotonic()<deadline,'Scoped move fixture failed to initialize');time.sleep(.05)
-        quiet('detached-header-drag',pointer(before,(100,16))+['mousedown','1','sleep','.2']+
-              pointer((target[0],target[1],0,0),(100,16))+['sleep','.4','mouseup','1'])
+        quiet('detached-header-drag',pointer(before,tools['header'])+['mousedown','1','sleep','.2']+
+              pointer((target[0],target[1],0,0),tools['header'])+['sleep','.4','mouseup','1'])
         if helper:
             require(helper.wait(timeout=5)==0,'Production native header drag did not reach scoped EWMH fixture')
     finally:
@@ -277,22 +326,23 @@ def exercise(c):
         movement='Weston compositor' if nested else 'private scoped EWMH WM fixture'),indent=2))
     run(c['input_prefix']+c['input_env']+['import','-window',c['editor_window']()[0] if nested else 'root',str(output/'detached-outside-android.png')])
     # Tools and palette are in the detached window; placement/drag stay on canvas.
-    panel_click('detached-tools',(53,60));panel_click('detached-basic',(154,144))
+    # Add opens the palette in the rows; its first row is Tap.
+    panel_click('detached-tools',tools['add']);panel_click('detached-basic',tools['row0'])
     point,destination_point=canvas_points(original,w,h)
     canvas_click('detached-canvas-place',geometry,frame,point)
     quiet('detached-first-binding',['key',key_a])
     quiet('detached-canvas-marker-drag',c['v3_move'](frame[0]+ox+point[0],frame[1]+oy+point[1])+['mousedown','1']+
           c['v3_move'](frame[0]+ox+destination_point[0],frame[1]+oy+destination_point[1])+['sleep','.15','mouseup','1'])
-    panel_click('detached-binding-field',(154,144));quiet('detached-rebind',['key',key_b])
+    panel_click('detached-binding-field',tools['row0']);quiet('detached-rebind',['key',key_b])
     # Undo is witnessed through the prior key, Redo through the replacement key.
-    panel_click('detached-undo',(119,60))
+    panel_click('detached-undo',tools['undo'])
     def focus_canvas(label):
         if nested:
             rect=c['scene_bounds'](scene(label),runtime)
             quiet(label,pointer((0,0,0,0),visible_canvas_header(rect))+['click','1'])
         else:quiet(label,wm_focus(c['editor_window']()[0]))
     def trial(label,key):
-        panel_click(label+'-try',(251,60))
+        panel_click(label+'-try',tools['try'])
         quiet(label+'-panel-keyboard-suppressed',['key',key])
         focus_canvas(label+'-focus')
         trial_rows=stage(label+'-down',['keydown',key],lambda r:c['action_count'](r,'DOWN')==1)
@@ -300,11 +350,11 @@ def exercise(c):
         c['v3_finish'](label,trial_rows,downs=1,peak=1)
         quiet(label+'-return',['key','Escape']);bytes_unchanged(label,baseline)
     trial('detached-undo-try',key_a)
-    panel_click('detached-redo',(185,60));trial('detached-redo-try',key_b)
-    panel_click('detached-duration-field',(154,200))
+    panel_click('detached-redo',tools['redo']);trial('detached-redo-try',key_b)
+    panel_click('detached-duration-field',tools['row2'])
     quiet('detached-duration-number',['key','3','7','5','Return'])
     bytes_unchanged('detached-before-save',baseline)
-    panel_click('detached-save',(185,90))
+    panel_click('detached-save',tools['save'])
     deadline=time.monotonic()+5
     while c['editor_bytes']()==baseline:
         require(time.monotonic()<deadline,'Detached Save did not publish draft');time.sleep(.1)
@@ -330,11 +380,11 @@ def exercise(c):
     # must discard it without changing even one persisted byte.
     geometry,frame,_=c['editor_open']('detached-close-open')
     owner_marker=marker('detached-close-open',True)
-    canvas_click('detached-close-detach',geometry,frame,(geometry[2]-41,86));wait_panel('detached-close-mapped',True)
-    panel_click('detached-close-tools',(53,60));panel_click('detached-close-basic',(154,144))
+    detach('detached-close-detach',geometry,frame,authored);wait_panel('detached-close-mapped',True)
+    panel_click('detached-close-tools',tools['add']);panel_click('detached-close-basic',tools['row0'])
     cancel_point,_=canvas_points(authored,w,h)
     canvas_click('detached-close-dirty',geometry,frame,cancel_point)
-    panel_click('detached-close-header',(282,16));wait_panel('detached-close-docked',False)
+    panel_click('detached-close-header',tools['close']);wait_panel('detached-close-docked',False)
     marker('detached-close-docked',True,owner_marker)
     bytes_unchanged('detached-close-dock',saved)
     # The docked draft may still be waiting for its key, where Esc would only
@@ -346,14 +396,14 @@ def exercise(c):
     # Destroy the actual Android task with a live panel. A fresh editor must
     # acquire its marker again; a stale lock/panel cannot satisfy this oracle.
     geometry,frame,_=c['editor_open']('detached-destroy-open')
-    canvas_click('detached-destroy-detach',geometry,frame,(geometry[2]-41,86));wait_panel('detached-destroy-mapped',True)
+    detach('detached-destroy-detach',geometry,frame,authored);wait_panel('detached-destroy-mapped',True)
     c['request']({'op':'app_action','action':'force_stop','package':package})
     wait_panel('detached-destroy-unmapped',False);bytes_unchanged('detached-task-destroy',saved)
     marker('detached-destroy-unmapped',False)
     c['request']({'op':'app_action','action':'launch','package':package});c['guest_ready']('detached-relaunch')
     geometry,frame,_=c['editor_open']('detached-reopen')
-    canvas_click('detached-reopen-detach',geometry,frame,(geometry[2]-41,86));wait_panel('detached-reopen-mapped',True)
-    panel_click('detached-final-cancel',(251,90));wait_panel('detached-final-unmapped',False)
+    detach('detached-reopen-detach',geometry,frame,authored);wait_panel('detached-reopen-mapped',True)
+    panel_click('detached-final-cancel',tools['cancel']);wait_panel('detached-final-unmapped',False)
     marker('detached-final-cancel',False)
     bytes_unchanged('detached-final-cancel',saved)
     c['v3_reload'](original,'detached-restore-fixture');bytes_unchanged('detached-restored',baseline)
