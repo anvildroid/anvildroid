@@ -327,6 +327,21 @@ class OverlayRefreshTests(unittest.TestCase):
         self.assertEqual((overlay / 'sentinel').read_text(), 'keep')
 
 
+class ControlsWithoutIntegrationTests(unittest.TestCase):
+    def test_editor_and_schemes_say_that_desktop_integration_is_missing(self):
+        root = Path(tempfile.mkdtemp(dir='/tmp')); self.addCleanup(shutil.rmtree, root)
+        for prepared in (False, True):  # no Waydroid overlay at all, then one without the init file
+            runtime = existing.ExistingRuntime(root / ('store%d' % prepared), root / ('waydroid%d' % prepared))
+            old = os.umask(0o022)  # the reader refuses group-writable directories
+            try: (runtime.work / ('overlay/system/etc/init' if prepared else '')).mkdir(parents=True)
+            finally: os.umask(old)
+            runtime.state = lambda: 'RUNNING'
+            with self.assertRaisesRegex(RuntimeError, 'Install Desktop integration'):
+                runtime.edit_keymap('com.game.test')
+            with self.assertRaisesRegex(RuntimeError, 'Install Desktop integration'):
+                runtime.controls_init()
+
+
 class DefaultDesktopImeTests(unittest.TestCase):
     def fixture(self, selected='com.android.inputmethod.latin/.LatinIME', listed=True, booted='1'):
         root = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, root)

@@ -383,8 +383,16 @@ class ExistingRuntime:
         storage.atomic(marker, {'pid': pid})
         return True
 
+    def controls_init(self):
+        # Without Desktop integration the file does not exist. Say what is
+        # missing; a bare I/O error told the user nothing they could act on.
+        try:
+            return self.read(self.work / 'overlay/system/etc/init/init.waydroid.rc')
+        except FileNotFoundError:
+            raise RuntimeError('Install Desktop integration for System Waydroid to use game controls') from None
+
     def edit_keymap(self, package):
-        text = self.read(self.work / 'overlay/system/etc/init/init.waydroid.rc')
+        text = self.controls_init()
         match = re.search(r'^    setenv ANVILDROID_RUNTIME_GENERATION ([0-9a-f]{32})$', text, re.M)
         if not match or '    setenv ANVILDROID_RUNTIME_ID default\n' not in text:
             raise RuntimeError('Restart System Waydroid once to enable keymap editing')
@@ -814,7 +822,7 @@ class ExistingRuntime:
                     '--object-path', '/ContainerManager', '--method', 'id.waydro.ContainerManager.Unfreeze',
                     timeout=3, operation='Resume System Waydroid')
             if self.state() != 'RUNNING': raise RuntimeError('Start System Waydroid before managing schemes')
-            text = self.read(self.work / 'overlay/system/etc/init/init.waydroid.rc')
+            text = self.controls_init()
             match = re.search(r'^    setenv ANVILDROID_RUNTIME_GENERATION ([0-9a-f]{32})$', text, re.M)
             if not match:
                 raise RuntimeError('Restart System Waydroid once to enable scheme management')

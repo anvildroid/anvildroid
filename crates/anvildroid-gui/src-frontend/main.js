@@ -1459,6 +1459,8 @@ function controlsEditorError(error){
   if(/Start this runtime|Start an updated desktop runtime/.test(message))return 'Its device is not running. Start the device, then try again.';
   if(/requires Desktop mode/.test(message))return 'This device does not show app windows on your desktop. Restart it from your desktop session, then try again.';
   if(/Open exactly one window/.test(message))return 'No single window of this app was found. Open the app once (close extra copies), then press F2 in its window.';
+  if(/Install Desktop integration/.test(message))return 'System Waydroid has no Desktop integration yet. Install it from the System Waydroid settings while Android is stopped, then try again.';
+  if(/Start System Waydroid/.test(message))return 'System Waydroid is not running. Open the app first, then try again.';
   if(/Overlay refused/.test(message))return 'The editor is busy. Finish the current edit in the app window, then try again.';
   if(/did not acknowledge|Update and restart|load the updated/.test(message))return 'The app window did not answer. Restart this device, open the app and try again.';
   if(/No launcher activity/.test(message))return 'This app has no window to put controls on.';
