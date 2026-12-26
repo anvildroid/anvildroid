@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -340,6 +341,52 @@ class ControlsWithoutIntegrationTests(unittest.TestCase):
                 runtime.edit_keymap('com.game.test')
             with self.assertRaisesRegex(RuntimeError, 'Install Desktop integration'):
                 runtime.controls_init()
+
+
+class StoppedSystemRootTests(unittest.TestCase):
+    """Waydroid unmounts its rootfs on stop: the install reads the image."""
+    def fixture(self):
+        root = Path(tempfile.mkdtemp(dir='/tmp')); self.addCleanup(shutil.rmtree, root)
+        old = os.umask(0o022)
+        try:
+            runtime = existing.ExistingRuntime(root / 'store', root / 'waydroid')
+            runtime.store.mkdir(); (runtime.work / 'rootfs').mkdir(parents=True); (root / 'images').mkdir()
+            (runtime.work / 'waydroid.cfg').write_text('[waydroid]\nimages_path = %s\n' % (root / 'images'))
+        finally: os.umask(old)
+        return root, runtime
+
+    def test_mounted_rootfs_is_used_as_it_is(self):
+        root, runtime = self.fixture()
+        target = runtime.work / 'rootfs' / existing.DESKTOP_INIT
+        target.parent.mkdir(parents=True); target.write_text('x')
+        with mock.patch.object(existing.subprocess, 'run') as run, runtime.system_root() as found:
+            self.assertEqual(found, runtime.work / 'rootfs')
+        run.assert_not_called()
+
+    def test_empty_rootfs_mounts_the_image_read_only_and_unmounts_it(self):
+        root, runtime = self.fixture()
+        (root / 'images/system.img').write_bytes(b'image')
+        calls = []
+        def run(command, **_):
+            calls.append([str(part) for part in command])
+            return mock.Mock(returncode=0, stderr='')
+        with mock.patch.object(existing.subprocess, 'run', side_effect=run):
+            with self.assertRaises(ZeroDivisionError):  # unmounted even when the reader fails
+                with runtime.system_root() as found:
+                    self.assertEqual(found.parent, runtime.store)
+                    self.assertEqual(calls, [['mount', '-o', 'loop,ro,nodev,nosuid,noexec', str(root / 'images/system.img'), str(found)]])
+                    1 / 0
+        self.assertEqual(calls[-1], ['umount', str(found)])
+        self.assertFalse(found.exists())
+
+    def test_missing_image_and_failed_mount_are_said_plainly(self):
+        root, runtime = self.fixture()
+        with self.assertRaisesRegex(RuntimeError, 'no system image'):
+            with runtime.system_root(): pass
+        (root / 'images/system.img').write_bytes(b'image')
+        with mock.patch.object(existing.subprocess, 'run', return_value=mock.Mock(returncode=32, stderr='wrong fs type')):
+            with self.assertRaisesRegex(RuntimeError, 'Cannot read the system image: wrong fs type'):
+                with runtime.system_root(): pass
 
 
 class DefaultDesktopImeTests(unittest.TestCase):
