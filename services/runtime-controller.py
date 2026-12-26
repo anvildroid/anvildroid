@@ -8,6 +8,7 @@ import contextlib
 import platform
 import copy
 import errno
+import traceback
 import hashlib
 import importlib.util
 from concurrent.futures import ThreadPoolExecutor
@@ -1851,8 +1852,13 @@ class IpcServer:
             return error_response('INVALID_REQUEST', 'Invalid or incomplete request')
         except RuntimeError as error:
             return error_response('STORAGE', str(error))
-        except OSError:
-            return error_response('IO_ERROR', 'Runtime metadata operation failed')
+        except OSError as error:
+            # The reply stays free of paths; the journal gets where it failed,
+            # and the error name tells the user's report apart (ENOENT, EACCES,
+            # ENOSPC, EMFILE...) without a second round of questions.
+            traceback.print_exc(file=sys.stderr); sys.stderr.flush()
+            name = errno.errorcode.get(error.errno, '') if isinstance(error.errno, int) else ''
+            return error_response('IO_ERROR', 'Runtime metadata operation failed' + (f' ({name})' if name else ''))
         except Exception as error:  # never let one request take down a worker silently
             print(f'Unhandled controller request error: {error!r}', file=sys.stderr, flush=True)
             return error_response('INTERNAL', 'Unexpected controller error')

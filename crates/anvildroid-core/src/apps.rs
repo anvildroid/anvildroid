@@ -69,7 +69,7 @@ fn request_in(base: &Path, action: &str, package: &str, apks: &[Part]) -> Result
         return Err(AnvilError::InvalidArgument("Invalid package".into()));
     }
     if !base.is_dir() {
-        return Err(AnvilError::BackendFailed("App-management companion is unavailable. Install the P5.2 native release and restart Waydroid.".into()));
+        return Err(AnvilError::BackendFailed("System Waydroid has no Desktop integration, or was not restarted after it was installed. Install Desktop integration while Android is stopped, then start System Waydroid again.".into()));
     }
     let id = format!(
         "job-{}-{}",
@@ -410,6 +410,15 @@ pub fn install_set(set: &PackageSet) -> Result<AppDetails, AnvilError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_helper_folder_names_desktop_integration() {
+        // System Waydroid without Desktop integration has no request folder.
+        let base = std::env::temp_dir().join(format!("anvil-no-helper-{}", std::process::id()));
+        let error = request_in(&base, "details", "com.example.game", &[]).unwrap_err();
+        assert!(error.to_string().contains("Install Desktop integration"), "{error}");
+        assert!(!base.exists());
+    }
     #[test]
     fn install_is_repeated_only_while_android_restarts() {
         let failure = |text: &str| Err(AnvilError::BackendFailed(format!("Android install failed: {text}")));
