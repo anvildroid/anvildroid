@@ -27,11 +27,14 @@ MAX_METADATA = 2 * 1024 * 1024
 COMMUNITY_URL = 'https://raw.githubusercontent.com/anvildroid/anvildroid/main/catalog/images.json'
 COMMUNITY_SCHEMA = 1
 # Must equal the workspace version in Cargo.toml (tests/test_runtime_catalog.py checks).
-VERSION = '0.2.3'
+VERSION = '0.2.4-rc.1'
 RELEASE_FILE = re.compile(r'https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9_.-]+/([A-Za-z0-9_.+-]+\.zip)')
 
 
 def version_key(text):
+    # A pre-release of X.Y.Z offers what X.Y.Z offers: its own version is
+    # compared without the suffix.
+    if isinstance(text, str): text = re.sub(r'-(?:alpha|beta|rc)\.\d{1,4}$', '', text)
     if not isinstance(text, str) or not re.fullmatch(r'\d{1,4}(\.\d{1,4}){1,3}', text):
         raise RuntimeError('Invalid version in the community image list')
     return tuple(int(part) for part in text.split('.'))
