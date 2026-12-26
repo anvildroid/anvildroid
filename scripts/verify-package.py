@@ -283,7 +283,9 @@ def extract(package, destination, version):
         run(['tar', '--use-compress-program=zstd', '--same-permissions', '-xf', str(package), '-C', str(destination)])
         metadata = (destination / '.PKGINFO').read_text()
         assert not re.search(r'^(?:depend|optdepend)\s*=\s*weston\b', metadata, re.MULTILINE), 'Weston must not be a package dependency'
-        assert f'pkgver = {version}-1\n' in metadata and 'arch = x86_64\n' in metadata
+        # pacman allows no hyphen inside pkgver: 0.2.4-rc.1 is packaged as 0.2.4rc1.
+        pkgver = re.sub(r'-(alpha|beta|rc)\.(\d+)$', r'\1\2', version)
+        assert f'pkgver = {pkgver}-1\n' in metadata and 'arch = x86_64\n' in metadata
         assert int(re.search(r'^size = (\d+)$', metadata, re.MULTILINE)[1]) > 0
         assert (destination / '.INSTALL').is_file()
     else:
