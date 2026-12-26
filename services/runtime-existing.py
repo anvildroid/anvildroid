@@ -485,12 +485,15 @@ class ExistingRuntime:
                 result = subprocess.run(['aapt', 'package', '-f', '-M', ASSETS / 'provision/overlay/AndroidManifest.xml',
                                          '-S', ASSETS / 'provision/overlay/res', '-I', framework, '-F', unsigned],
                                         capture_output=True, text=True, timeout=30)
-                if result.returncode: raise RuntimeError('Could not build Desktop caption: ' + result.stderr[-400:])
-                result = subprocess.run(['apksigner', 'sign', '--ks', ASSETS / 'provision/overlay-key.p12',
+                built = not result.returncode
+                # Android 16 and later dropped the caption layout's resources:
+                # the overlay cannot be rebuilt for them, and the packaged one
+                # (whose layout such an image never asks for) is used.
+                result = built and subprocess.run(['apksigner', 'sign', '--ks', ASSETS / 'provision/overlay-key.p12',
                                          '--ks-pass', 'pass:anvildroid', '--out', caption, unsigned],
                                         capture_output=True, text=True, timeout=30)
-                if result.returncode: raise RuntimeError('Could not sign Desktop caption: ' + result.stderr[-400:])
-                changes['vendor/overlay/AnvilDroidCaption/AnvilDroidCaption.apk'] = caption.read_bytes()
+                if built and result.returncode: raise RuntimeError('Could not sign Desktop caption: ' + result.stderr[-400:])
+                if built: changes['vendor/overlay/AnvilDroidCaption/AnvilDroidCaption.apk'] = caption.read_bytes()
         backup = self.store / ('existing-desktop-backup-' + str(time.time_ns()))
         backup.mkdir(mode=0o700)
         originals = {}
