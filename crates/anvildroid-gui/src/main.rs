@@ -1257,6 +1257,10 @@ fn main() {
     let _ = STARTUP_TRACE.set(std::env::var_os("ANVILDROID_STARTUP_TRACE")
         .filter(|value| value == "1").map(|_| std::time::Instant::now()));
     startup_mark("main");
+    // The window's Wayland app_id and X11 class come from the program name.
+    // Fix it so it matches StartupWMClass in org.anvildroid.gui.desktop however
+    // the binary was started (AppImage, renamed copy, symlink).
+    gtk::glib::set_prgname(Some("anvildroid-gui"));
     // Desktop entries reuse the same boot-aware backend without opening a GUI.
     // Parse before Tauri/GTK initialization so shortcuts do not need a webview.
     let raw_args: Vec<_> = std::env::args_os().skip(1).collect();

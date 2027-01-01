@@ -161,6 +161,9 @@ def payload(root, installed=False):
                      'usr/share/mime/packages/org.anvildroid.gui.xml',
                      'usr/share/licenses/anvildroid-controller/LICENSE-MIT'):
         assert (root / relative).is_file(), f'Missing integration/notice: {relative}'
+    # The launcher must name the window class, or the desktop shows a second, generic taskbar icon.
+    launcher = (root / 'usr/share/applications/org.anvildroid.gui.desktop').read_text(encoding='utf-8')
+    assert 'StartupWMClass=anvildroid-gui\n' in launcher, 'Launcher lacks StartupWMClass'
     # Minimal distro images may intentionally skip /usr/share/doc on install.
     # Check documentation in the archive; runtime provenance remains beside the jar.
     if not installed:

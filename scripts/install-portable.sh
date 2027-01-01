@@ -16,6 +16,7 @@ Name=AnvilDroid
 Comment=Manage isolated Waydroid runtimes
 Exec="$prefix/bin/anvildroid-gui" %F
 Terminal=false
+StartupWMClass=anvildroid-gui
 Categories=System;Utility;
 MimeType=application/vnd.android.package-archive;application/x-android-package-bundle;
 EOF

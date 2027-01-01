@@ -5,5 +5,6 @@ Comment=Manage Android apps and runtimes on Linux
 Exec=anvildroid-gui %F
 Icon=org.anvildroid.gui
 Terminal=false
+StartupWMClass=anvildroid-gui
 Categories=System;
 MimeType=application/vnd.android.package-archive;application/x-android-package-bundle;
