@@ -107,6 +107,10 @@ class CatalogTests(unittest.TestCase):
         self.assertTrue(catalog.COMMUNITY_URL.startswith('https://raw.githubusercontent.com/anvildroid/anvildroid/main/'))
 
     def test_community_entry_for_a_newer_app_is_listed_as_needing_an_update(self):
+        # A pre-release build offers what its final version offers.
+        self.assertEqual(catalog.version_key('0.2.4-rc.1'), (0, 2, 4))
+        self.assertTrue(catalog.community_images(self.community(min_version='0.2.0'), '0.2.0-beta.3')[0]['compatible'])
+        with self.assertRaises(RuntimeError): catalog.version_key('0.2.4-rc')
         newer = catalog.community_images(self.community(min_version='0.2.0'), '0.1.16')[0]
         self.assertEqual((newer['compatible'], newer['min_version'], newer['download_bytes']), (False, '0.2.0', 20))
         self.assertTrue(catalog.community_images(self.community(min_version='0.2.0'), '0.10.0')[0]['compatible'])

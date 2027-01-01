@@ -4,6 +4,7 @@ The system D-Bus service supplies the session identity. Caller-supplied paths,
 UIDs and shell commands are never accepted by this adapter.
 """
 import configparser
+import contextlib
 import hashlib
 import importlib.util
 import io
@@ -383,8 +384,16 @@ class ExistingRuntime:
         storage.atomic(marker, {'pid': pid})
         return True
 
+    def controls_init(self):
+        # Without Desktop integration the file does not exist. Say what is
+        # missing; a bare I/O error told the user nothing they could act on.
+        try:
+            return self.read(self.work / 'overlay/system/etc/init/init.waydroid.rc')
+        except FileNotFoundError:
+            raise RuntimeError('Install Desktop integration for System Waydroid to use game controls') from None
+
     def edit_keymap(self, package):
-        text = self.read(self.work / 'overlay/system/etc/init/init.waydroid.rc')
+        text = self.controls_init()
         match = re.search(r'^    setenv ANVILDROID_RUNTIME_GENERATION ([0-9a-f]{32})$', text, re.M)
         if not match or '    setenv ANVILDROID_RUNTIME_ID default\n' not in text:
             raise RuntimeError('Restart System Waydroid once to enable keymap editing')
@@ -424,10 +433,36 @@ class ExistingRuntime:
             finally:
                 subprocess.run(['umount', mount], capture_output=True, timeout=60)
 
+    @contextlib.contextmanager
+    def system_root(self):
+        """The system image's files while Android is stopped.
+
+        Waydroid unmounts its rootfs when the session stops, and a session
+        started through the AnvilDroid wrapper mounts it in a namespace of its
+        own: either way the folder is empty here. The image is then mounted
+        read-only for the length of the read."""
+        root = self.work / 'rootfs'
+        if (root / DESKTOP_INIT).is_file():
+            yield root; return
+        image = Path(self.config().get('waydroid', 'images_path', fallback='')) / 'system.img'
+        if not image.is_absolute() or not image.is_file():
+            raise RuntimeError('System Waydroid has no system image; initialize Waydroid first')
+        with tempfile.TemporaryDirectory(prefix='.existing-image-', dir=self.store) as mount:
+            result = subprocess.run(['mount', '-o', 'loop,ro,nodev,nosuid,noexec', str(image), mount],
+                                    capture_output=True, text=True, timeout=60)
+            if result.returncode:
+                raise RuntimeError('Cannot read the system image: ' + result.stderr.strip()[-300:])
+            try: yield Path(mount)
+            finally: subprocess.run(['umount', mount], capture_output=True, timeout=60)
+
     def enable_desktop(self):
         self.stopped()
-        root = self.work / 'rootfs'
-        text = self.desktop_init(self.read(root / DESKTOP_INIT))
+        with self.system_root() as root:
+            return self.enable_desktop_from(root)
+
+    def enable_desktop_from(self, root):
+        try: text = self.desktop_init(self.read(root / DESKTOP_INIT))
+        except FileNotFoundError: text = None
         if text is None:
             raise RuntimeError('This Waydroid image has no supported desktop composer service')
         framework = root / 'system/framework/framework-res.apk'
@@ -439,20 +474,26 @@ class ExistingRuntime:
         expected = ASSETS / 'provision/framework-res.apk.sha256'
         if expected.is_file() and hashlib.sha256(framework.read_bytes()).hexdigest() == expected.read_text().strip():
             caption = changes['vendor/overlay/AnvilDroidCaption/AnvilDroidCaption.apk']
+        elif not shutil.which('aapt') or not shutil.which('apksigner'):
+            # Most hosts have no Android build tools (Arch ships none). The
+            # packaged overlay only names public framework resources, so it is
+            # used as it is rather than refusing the whole integration.
+            caption = changes['vendor/overlay/AnvilDroidCaption/AnvilDroidCaption.apk']
         else:
-            if not shutil.which('aapt') or not shutil.which('apksigner'):
-                raise RuntimeError('This Waydroid image needs aapt and apksigner to build its Desktop caption overlay')
             with tempfile.TemporaryDirectory(prefix='.existing-caption-', dir=self.store) as work:
                 unsigned = Path(work) / 'caption-unsigned.apk'; caption = Path(work) / 'caption.apk'
                 result = subprocess.run(['aapt', 'package', '-f', '-M', ASSETS / 'provision/overlay/AndroidManifest.xml',
                                          '-S', ASSETS / 'provision/overlay/res', '-I', framework, '-F', unsigned],
                                         capture_output=True, text=True, timeout=30)
-                if result.returncode: raise RuntimeError('Could not build Desktop caption: ' + result.stderr[-400:])
-                result = subprocess.run(['apksigner', 'sign', '--ks', ASSETS / 'provision/overlay-key.p12',
+                built = not result.returncode
+                # Android 16 and later dropped the caption layout's resources:
+                # the overlay cannot be rebuilt for them, and the packaged one
+                # (whose layout such an image never asks for) is used.
+                result = built and subprocess.run(['apksigner', 'sign', '--ks', ASSETS / 'provision/overlay-key.p12',
                                          '--ks-pass', 'pass:anvildroid', '--out', caption, unsigned],
                                         capture_output=True, text=True, timeout=30)
-                if result.returncode: raise RuntimeError('Could not sign Desktop caption: ' + result.stderr[-400:])
-                changes['vendor/overlay/AnvilDroidCaption/AnvilDroidCaption.apk'] = caption.read_bytes()
+                if built and result.returncode: raise RuntimeError('Could not sign Desktop caption: ' + result.stderr[-400:])
+                if built: changes['vendor/overlay/AnvilDroidCaption/AnvilDroidCaption.apk'] = caption.read_bytes()
         backup = self.store / ('existing-desktop-backup-' + str(time.time_ns()))
         backup.mkdir(mode=0o700)
         originals = {}
@@ -814,7 +855,7 @@ class ExistingRuntime:
                     '--object-path', '/ContainerManager', '--method', 'id.waydro.ContainerManager.Unfreeze',
                     timeout=3, operation='Resume System Waydroid')
             if self.state() != 'RUNNING': raise RuntimeError('Start System Waydroid before managing schemes')
-            text = self.read(self.work / 'overlay/system/etc/init/init.waydroid.rc')
+            text = self.controls_init()
             match = re.search(r'^    setenv ANVILDROID_RUNTIME_GENERATION ([0-9a-f]{32})$', text, re.M)
             if not match:
                 raise RuntimeError('Restart System Waydroid once to enable scheme management')

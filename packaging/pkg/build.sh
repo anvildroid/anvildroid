@@ -4,6 +4,9 @@ umask 022
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 VERSION=${1:-$(python3 "$ROOT/scripts/release-version.py")}
 case "$VERSION" in ''|*[!0-9A-Za-z.+_-]*) echo "Invalid version: $VERSION" >&2; exit 2;; esac
+# pacman allows no hyphen inside pkgver, and sorts 0.2.4rc1 before 0.2.4.
+# File names keep the release version, which the release workflow expects.
+PKGVER=$(printf '%s' "$VERSION" | sed -E 's/-(alpha|beta|rc)\.([0-9]+)$/\1\2/')
 command -v zstd >/dev/null || { echo 'Missing build tool: zstd' >&2; exit 1; }
 OUT="$ROOT/target/releases"
 STAGE="$ROOT/target/pkg/anvildroid-controller-${VERSION}-1-x86_64"
@@ -13,7 +16,7 @@ sh "$ROOT/scripts/stage-package.sh" "$STAGE"
 INSTALLED_SIZE=$(du -sk "$STAGE" | awk '{print $1 * 1024}')
 cat > "$STAGE/.PKGINFO" <<EOF
 pkgname = anvildroid-controller
-pkgver = ${VERSION}-1
+pkgver = ${PKGVER}-1
 pkgdesc = AnvilDroid GUI, CLI and Android runtime controller
 url = https://github.com/anvildroid/anvildroid
 builddate = $(date +%s)
