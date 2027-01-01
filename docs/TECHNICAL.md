@@ -382,6 +382,11 @@ NVIDIA), `scripts/` (build, release, repositories) and `packaging/` (package
 staging, systemd units, AppImage, NVIDIA assets). Native notes are in [native/hwc](../native/hwc/README.md),
 [native/x11](../native/x11/README.md) and [native/nvidia](../native/nvidia/README.md).
 
+Interface translations are gettext files in
+`crates/anvildroid-gui/src-frontend/po/`; the [guide there](../crates/anvildroid-gui/src-frontend/po/README.md)
+explains how to translate and add a language. After changing interface text,
+run `python3 scripts/update-po.py` (needs gettext).
+
 Some checks use Unix sockets and ownership checks that restricted sandboxes
 block; run them in a normal user shell.
 

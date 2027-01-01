@@ -1361,7 +1361,7 @@ function showContextMenu(e, pkg, label, runtimeId = 'default', user = 0) {
     item.textContent = 'Mouse as touch';
     item.setAttribute('role', 'menuitemcheckbox');
     item.disabled = true;
-    [...menu.children].find(button => button.textContent === 'Edit controls')?.insertAdjacentElement('afterend', item);
+    [...menu.children].find(button => ['Edit controls', globalThis.AnvilI18n?.t('Edit controls')].includes(button.textContent))?.insertAdjacentElement('afterend', item);
     {
       const rect = menu.getBoundingClientRect();
       menu.style.top = `${Math.max(4, Math.min(e.clientY, window.innerHeight - rect.height - 4))}px`;
@@ -1396,7 +1396,7 @@ function showContextMenu(e, pkg, label, runtimeId = 'default', user = 0) {
         removeContextMenu();
         appMenuAction('remove-shortcut', pkg, label, blockReason, runtimeId);
       });
-      const create = [...menu.children].find(button => button.textContent === 'Create/update menu shortcut');
+      const create = [...menu.children].find(button => ['Create/update menu shortcut', globalThis.AnvilI18n?.t('Create/update menu shortcut')].includes(button.textContent));
       create?.insertAdjacentElement('afterend', item);
       const rect = menu.getBoundingClientRect();
       menu.style.top = `${Math.max(4, Math.min(e.clientY, window.innerHeight - rect.height - 4))}px`;
